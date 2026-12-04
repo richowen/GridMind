@@ -1,5 +1,15 @@
-"""Octopus Energy Agile API client. Fetches half-hourly electricity prices.
-Depends on settings_cache for product, tariff, and region codes.
+"""Octopus Energy (Kraken) API client. Fetches electricity unit rates for the
+active tariff and normalises them to half-hourly periods.
+
+Supported tariffs (switch with the `octopus_tariff_type` setting):
+    - agile: half-hourly dynamic prices (product code from `octopus_agile_product`)
+    - go:    fixed off-peak/peak bands (product code from `octopus_go_product`).
+             The API returns multi-hour blocks (e.g. 00:30-05:30); these are
+             expanded into 30-minute slots because the optimizer, rules engine
+             and DB all assume half-hour periods.
+
+The tariff code is derived as E-1R-{product}-{region} from `octopus_region`.
+The API base URL comes from `octopus_api_base` (default: Kraken endpoint).
 
 Price classification uses percentage-based thresholds relative to the fetched
 batch's min/max price range, so cheap/expensive labels adapt to price variation
@@ -16,7 +26,80 @@ from app.core.settings_cache import get_settings
 
 logger = logging.getLogger(__name__)
 
-OCTOPUS_API_BASE = "https://api.octopus.energy/v1"
+DEFAULT_API_BASE = "https://api.oegb-kraken.energy/v1"
+
+# Tariff presets: tariff type -> (settings key holding the product code, default product, label)
+TARIFF_PRESETS = {
+    "agile": ("octopus_agile_product", "AGILE-24-10-01", "Octopus Agile"),
+    "go": ("octopus_go_product", "GO-VAR-22-10-14", "Octopus Go"),
+}
+DEFAULT_TARIFF_TYPE = "go"
+SLOT = timedelta(minutes=30)
+MAX_PAGES = 10  # safety bound when following pagination
+
+
+def resolve_tariff(settings: dict) -> dict:
+    """Resolve the active tariff from settings.
+
+    Returns {type, label, product, tariff, api_base}. Unknown tariff types fall
+    back to DEFAULT_TARIFF_TYPE (logged) so a typo never stops price fetching.
+    """
+    tariff_type = (settings.get("octopus_tariff_type") or DEFAULT_TARIFF_TYPE).strip().lower()
+    if tariff_type not in TARIFF_PRESETS:
+        logger.warning(
+            f"Unknown octopus_tariff_type '{tariff_type}', falling back to '{DEFAULT_TARIFF_TYPE}'"
+        )
+        tariff_type = DEFAULT_TARIFF_TYPE
+    product_key, default_product, label = TARIFF_PRESETS[tariff_type]
+    product = (settings.get(product_key) or default_product).strip()
+    region = (settings.get("octopus_region") or "E").strip().upper()
+    api_base = (settings.get("octopus_api_base") or DEFAULT_API_BASE).strip().rstrip("/")
+    return {
+        "type": tariff_type,
+        "label": label,
+        "product": product,
+        "tariff": f"E-1R-{product}-{region}",
+        "api_base": api_base,
+    }
+
+
+def expand_to_half_hours(results: List[dict], window_from: datetime, window_to: datetime) -> List[dict]:
+    """Convert raw API unit-rate items into contiguous 30-minute slots.
+
+    Agile items are already 30 minutes and pass through unchanged. Go items span
+    hours (and the latest may have valid_to=null, meaning "until further notice");
+    they are split into 30-minute slots and clipped to [window_from, window_to).
+
+    Args:
+        results: raw API items with valid_from, valid_to (may be None), value_inc_vat.
+        window_from / window_to: naive UTC bounds of the wanted window.
+
+    Returns:
+        Sorted list of {valid_from, valid_to, price_pence, classification=None},
+        one per half hour, de-duplicated on valid_from.
+    """
+    slots = {}
+    for item in results:
+        start = _parse_dt(item["valid_from"])
+        end = _parse_dt(item["valid_to"]) if item.get("valid_to") else window_to
+        start = max(start, window_from)
+        end = min(end, window_to)
+        # Align the first slot to a :00/:30 boundary (API boundaries already are;
+        # this only matters when clipping to an unaligned window_from).
+        if start.minute % 30 or start.second or start.microsecond:
+            start = start.replace(minute=(start.minute // 30) * 30, second=0, microsecond=0)
+        t = start
+        while t < end:
+            slots[t] = {
+                "valid_from": t,
+                "valid_to": t + SLOT,
+                # UK domestic energy carries no VAT now, so inc/exc are identical;
+                # inc_vat is kept as the value actually billed.
+                "price_pence": item["value_inc_vat"],
+                "classification": None,
+            }
+            t += SLOT
+    return [slots[k] for k in sorted(slots)]
 
 
 def _parse_dt(iso_str: str) -> datetime:
@@ -111,49 +194,58 @@ def get_current_price_classification(
 
 
 class OctopusEnergyClient:
-    """Fetches Agile tariff prices from the Octopus Energy API."""
+    """Fetches unit rates for the active Octopus tariff (Agile or Go)."""
 
-    def _get_tariff_url(self) -> str:
-        settings = get_settings()
-        product = settings["octopus_product"]
-        tariff = settings["octopus_tariff"]
-        return f"{OCTOPUS_API_BASE}/products/{product}/electricity-tariffs/{tariff}/standard-unit-rates/"
+    def _get_tariff_url(self, tariff: Optional[dict] = None) -> str:
+        t = tariff or resolve_tariff(get_settings())
+        return (
+            f"{t['api_base']}/products/{t['product']}"
+            f"/electricity-tariffs/{t['tariff']}/standard-unit-rates/"
+        )
 
     async def fetch_prices(self, hours_ahead: int = 48) -> List[dict]:
-        """Fetch upcoming Agile prices. Returns list of {valid_from, valid_to, price_pence, classification}."""
+        """Fetch upcoming prices as half-hour slots.
+        Returns list of {valid_from, valid_to, price_pence, classification}."""
         now = datetime.now(timezone.utc)
         period_from = now.replace(minute=0, second=0, microsecond=0)
         period_to = period_from + timedelta(hours=hours_ahead)
 
         params = {
-            "period_from": period_from.isoformat(),
-            "period_to": period_to.isoformat(),
+            "period_from": period_from.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "period_to": period_to.strftime("%Y-%m-%dT%H:%M:%SZ"),
             "page_size": 200,
         }
 
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
-                resp = await client.get(self._get_tariff_url(), params=params)
-                resp.raise_for_status()
-                data = resp.json()
-
-            results = data.get("results", [])
             settings = get_settings()
+            tariff = resolve_tariff(settings)
+            results: List[dict] = []
+            async with httpx.AsyncClient(timeout=30) as client:
+                url: Optional[str] = self._get_tariff_url(tariff)
+                req_params: Optional[dict] = params
+                for _ in range(MAX_PAGES):
+                    resp = await client.get(url, params=req_params)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    results.extend(data.get("results", []))
+                    url = data.get("next")
+                    req_params = None  # 'next' URL already carries the query string
+                    if not url:
+                        break
 
-            prices = [
-                {
-                    "valid_from": _parse_dt(item["valid_from"]),
-                    "valid_to": _parse_dt(item["valid_to"]),
-                    "price_pence": item["value_inc_vat"],
-                    "classification": None,  # filled in by classify_prices below
-                }
-                for item in results
-            ]
+            prices = expand_to_half_hours(
+                results,
+                period_from.replace(tzinfo=None),
+                period_to.replace(tzinfo=None),
+            )
 
             # Classify all prices relative to the full batch's min/max range
             classify_prices(prices, settings)
 
-            logger.info(f"Fetched {len(prices)} Octopus price periods")
+            logger.info(
+                f"Fetched {len(prices)} half-hour price periods "
+                f"({tariff['label']}, {tariff['tariff']}, {len(results)} API rates)"
+            )
             return prices
 
         except Exception as e:
@@ -161,12 +253,18 @@ class OctopusEnergyClient:
             return []
 
     async def test_connection(self) -> dict:
-        """Test Octopus API connectivity."""
+        """Test Octopus API connectivity for the active tariff."""
         try:
+            tariff = resolve_tariff(get_settings())
             async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.get(self._get_tariff_url(), params={"page_size": 1})
+                resp = await client.get(self._get_tariff_url(tariff), params={"page_size": 1})
                 resp.raise_for_status()
-                return {"success": True, "message": "Connected to Octopus Energy API"}
+                latest = (resp.json().get("results") or [{}])[0].get("value_inc_vat")
+                rate = f", latest rate {latest}p/kWh" if latest is not None else ""
+                return {
+                    "success": True,
+                    "message": f"Connected: {tariff['label']} ({tariff['tariff']}){rate}",
+                }
         except Exception as e:
             return {"success": False, "message": str(e)}
 

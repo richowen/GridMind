@@ -20,6 +20,14 @@ const SECTION_LABELS: Record<string, string> = {
   alerts: 'Discord Alerts',
 }
 
+// Settings rendered as a dropdown instead of a free-text input.
+const SELECT_OPTIONS: Record<string, { value: string; label: string }[]> = {
+  octopus_tariff_type: [
+    { value: 'go', label: 'Octopus Go' },
+    { value: 'agile', label: 'Octopus Agile' },
+  ],
+}
+
 export default function Settings() {
   const qc = useQueryClient()
   const [edits, setEdits] = useState<Record<string, string>>({})
@@ -90,6 +98,17 @@ export default function Settings() {
                   <label className="text-sm text-muted-foreground w-48 shrink-0" title={setting.description ?? ''}>
                     {setting.description ?? setting.key}
                   </label>
+                  {SELECT_OPTIONS[setting.key] ? (
+                    <select
+                      value={getValue(setting)}
+                      onChange={e => handleChange(setting.key, e.target.value)}
+                      className="flex-1 bg-background border border-border rounded-lg px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-signal"
+                    >
+                      {SELECT_OPTIONS[setting.key].map(o => (
+                        <option key={o.value} value={o.value}>{o.label}</option>
+                      ))}
+                    </select>
+                  ) : (
                   <input
                     type={setting.value_type === 'bool' ? 'checkbox' : 'text'}
                     value={setting.value_type === 'bool' ? undefined : getValue(setting)}
@@ -103,6 +122,7 @@ export default function Settings() {
                       : 'flex-1 bg-background border border-border rounded-lg px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-signal'
                     }
                   />
+                  )}
                 </div>
               ))}
             </div>

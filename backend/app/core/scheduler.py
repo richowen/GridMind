@@ -304,7 +304,7 @@ async def optimization_loop():
 
 
 async def price_refresh():
-    """Every N min: fetch latest Agile prices from Octopus API and store in DB."""
+    """Every N min: fetch latest prices for the active Octopus tariff and store in DB."""
     try:
         from app.database import SessionLocal
         from app.models.prices import ElectricityPrice

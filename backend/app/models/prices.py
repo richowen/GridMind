@@ -1,4 +1,4 @@
-"""ORM model for electricity_prices table. Stores Octopus Agile half-hourly prices."""
+"""ORM model for electricity_prices table. Stores half-hourly prices for the active Octopus tariff (Agile or Go)."""
 
 from sqlalchemy import Column, DateTime, Float, Index, Integer, String
 

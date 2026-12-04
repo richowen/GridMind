@@ -1,6 +1,6 @@
 # GridMind
 
-**Solar battery intelligence system** — FastAPI + React stack for optimising solar battery charging/discharging based on Octopus Agile pricing.
+**Solar battery intelligence system** — FastAPI + React stack for optimising solar battery charging/discharging based on Octopus Energy pricing (Agile or Go).
 
 ## Deployment
 
@@ -42,12 +42,28 @@ Home Assistant :8123 (Fox inverter + immersions)
 2. Alembic migrations run automatically on backend startup
 3. Open `http://192.168.1.76:3009` and go to the **Settings** page to configure:
    - Home Assistant URL + token
-   - Octopus Energy product/tariff/region codes
+   - Octopus Energy tariff (Go or Agile), product codes and region letter
    - Battery capacity and limits
    - InfluxDB connection details
 4. Click "Test HA Connection" to verify
-5. Click "Refresh Prices" to fetch initial Agile prices
+5. Click "Refresh Prices" to fetch initial prices for the active tariff
 6. Automation starts immediately (every 5min optimization, every 1min immersion evaluation)
+
+## Switching tariff
+
+Settings → **Octopus Energy** → **Active tariff**: pick *Octopus Go* or *Octopus Agile*, then Save.
+Prices for the new tariff are fetched on the next price refresh (or click "Refresh Prices").
+
+| Setting | Purpose |
+|---|---|
+| `octopus_tariff_type` | `go` or `agile`: the only field to change when switching |
+| `octopus_go_product` | Go product code, e.g. `GO-VAR-22-10-14` |
+| `octopus_agile_product` | Agile product code, e.g. `AGILE-24-10-01` (Octopus issues new codes for new Agile versions) |
+| `octopus_region` | DNO region letter, e.g. `E`. The tariff code is built as `E-1R-{product}-{region}` |
+| `octopus_api_base` | API base URL, default `https://api.oegb-kraken.energy/v1` |
+
+Go publishes multi-hour bands (off-peak 00:30–05:30, peak the rest of the day). GridMind splits them into
+30-minute slots so the optimizer and immersion rules work the same as on Agile.
 
 ## Development
 
