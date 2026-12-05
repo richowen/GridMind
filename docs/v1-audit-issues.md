@@ -2,7 +2,42 @@
 
 Audited: 2026-03-20  
 Auditor: Code Skeptic mode  
-Status: **Pending fixes**
+Status: **Mostly resolved** — re-checked against the code on 2026-12-05 (see table below). The sections after the table are the original audit text, kept for history.
+
+---
+
+## Current status (re-checked 2026-12-05)
+
+**22 of 24 fixed, 2 open.**
+
+| # | Status | Note |
+|---|--------|------|
+| 1 | ✅ Fixed | DB timestamps are all UTC. User-facing schedules (time windows, temperature targets) use UK local time via `utils.local_now()`, independent of the container's `TZ`. |
+| 2 | ✅ Fixed | Override expiry compares UTC with UTC. |
+| 3 | ✅ Fixed | `next_action_time` is written with the next scheduled run. |
+| 4 | ✅ Fixed | Hardcoded immersion columns dropped (migration 008). |
+| 5 | ✅ Fixed | Hardcoded device temperature fields removed from the InfluxDB writer. |
+| 6 | ✅ Fixed | Seed data looks the device up by name. |
+| 7 | ✅ Fixed | `get_solar_forecast_1hr()` implemented and stored. |
+| 8 | ✅ Fixed | Intervals are read from settings at startup. **Changing them needs a backend restart.** |
+| 9 | ✅ Fixed | `octopus_region` is used to build the tariff code. |
+| 10 | ✅ Fixed | InfluxDB client is cached and recreated only when its settings change. |
+| 11 | ✅ Fixed | Home Assistant client is shared and recreated only when its settings change. |
+| 12 | ✅ Fixed | |
+| 13 | 🟡 Open (low impact) | `_log_action` accepts an optional session, but its callers in `action_executor.py` don't pass one, so each log write opens its own connection. |
+| 14 | ✅ Fixed | `optimization_loop` uses one session for its body (but see 13). |
+| 15 | ✅ Fixed | One shared `DAY_NAMES` in `domain.ts`, used by the target form; no duplicate copy. |
+| 16 | ✅ Fixed | `classifyPrice()` removed; the UI uses the backend's `classification`. |
+| 17 | ✅ Fixed | The Unraid template now sets `CORS_ORIGINS=http://192.168.1.76:3009`. (The code default is still `*` for development; existing installs need to add the variable or re-apply the template.) |
+| 18 | ✅ Fixed | Initial WebSocket state is complete; `live_charge_rate_kw` is intentionally null until the next broadcast. |
+| 19 | ✅ Fixed | Unused `system_states` columns dropped (migration 008). |
+| 20 | ✅ Fixed | |
+| 21 | ✅ Fixed | `force_discharge_threshold_kw` and `force_discharge_export_min_kw` are settings. |
+| 22 | 🟡 Open | Max discharge current is still sent in every mode, including Self Use (`optimizer.py`). |
+| 23 | ✅ Fixed | `get_setting_bool()` is used. |
+| 24 | ✅ Fixed | Unused `send` export and `refresh` handler removed. |
+
+Also fixed since this audit (not in the original list): `GET /settings/export` was unreachable, the settings API returned credentials in plain text, and there was no way to password-protect the API.
 
 ---
 
