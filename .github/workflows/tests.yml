@@ -1,16 +1,18 @@
 name: Tests
 
-# Runs on every pull request so a broken change is caught before it reaches main
-# (merging to main publishes Docker images that Unraid pulls).
+# Runs on every pull request so a broken change is caught before it reaches main,
+# and is reused by docker-publish.yml so images are only published if tests pass
+# (Unraid pulls those images).
 on:
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: tests-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   backend:
