@@ -35,6 +35,8 @@ class SystemState(Base):
     solar_forecast_today_kwh = Column(Float)
     solar_forecast_next_hour_kw = Column(Float)  # From ha_entity_solar_forecast_1hr
     current_price_pence = Column(Float)
+    # Inverter's "load energy today" counter (kWh) — feeds core/load_profile.py
+    load_energy_today_kwh = Column(Float)
     # Note: immersion_main_on / immersion_lucy_on removed — use immersion_states
     # InfluxDB measurement (write_immersion_state) for per-device state logging.
 

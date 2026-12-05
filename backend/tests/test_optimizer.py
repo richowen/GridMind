@@ -252,3 +252,14 @@ def test_force_charge_stops_below_stay_threshold():
     r = _run(soc=10.0, solar=0.0, prices=make_varying_prices(_CHEAP_NOW),
              live_charge_rate_kw=0.3, current_mode="Force Charge")
     assert r.recommended_mode == "Self Use"
+
+
+def test_load_profile_replaces_constant_load(mock_settings):
+    """Battery pinned (min == max SOC) so every kWh of load is imported at 10p."""
+    import app.core.settings_cache as sc
+    sc._cache["battery_max_soc"] = "10"
+    prices = make_prices(48, 10.0)
+    flat = _run(soc=10.0, solar=0.0, prices=prices)
+    profiled = _run(soc=10.0, solar=0.0, prices=prices, load_profile=[1.0] * 48)
+    assert flat.objective_value == pytest.approx(2.0 * 10.0 * 0.5 * 48, abs=0.01)
+    assert profiled.objective_value == pytest.approx(1.0 * 10.0 * 0.5 * 48, abs=0.01)

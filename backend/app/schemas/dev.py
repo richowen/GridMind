@@ -54,6 +54,8 @@ class SimRequest(BaseModel):
     grid_export_limit_kw: float = 5.0
     export_price_pence: float = 15.0
     assumed_load_kw: float = 2.0
+    # Expected load (kW) per price slot, as learned from history; assumed_load_kw fills gaps
+    load_profile: Optional[List[float]] = None
     battery_wear_cost_pence: float = 2.0
     calibration_due: bool = False
     current_mode: Optional[str] = None

@@ -57,6 +57,9 @@ class OptimizationInput:
     # Inverter work mode right now (from HA). Drives the Force Charge hold rule:
     # starting needs force_charge_entry_kw, staying on needs only the threshold.
     current_mode: Optional[str] = field(default=None)
+    # Expected house load (kW) per price period, learned from history (see
+    # core/load_profile.py). None or shorter than prices → assumed_load_kw.
+    load_profile: Optional[List[float]] = field(default=None)
 
 
 @dataclass
@@ -291,6 +294,11 @@ class BatteryOptimizer:
                 return inp.solar_forecast_profile[t]
             return inp.solar_power_kw
 
+        def _load_for_period(t: int) -> float:
+            if inp.load_profile and t < len(inp.load_profile):
+                return inp.load_profile[t]
+            return assumed_load_kw
+
         # ── LP problem ────────────────────────────────────────────────────────
         prob = pulp.LpProblem("battery_optimizer", pulp.LpMinimize)
 
@@ -342,7 +350,7 @@ class BatteryOptimizer:
 
             # Energy balance: load + charge + export = solar + discharge + import
             prob += (
-                assumed_load_kw + charge[t] + grid_export[t]
+                _load_for_period(t) + charge[t] + grid_export[t]
                 == solar_t + discharge[t] + grid_import[t]
             )
             # Physical exclusivity: the meter can't import and export, and the

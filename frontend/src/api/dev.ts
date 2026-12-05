@@ -26,6 +26,7 @@ export interface SimRequest {
   export_price_pence:number;assumed_load_kw:number;battery_wear_cost_pence:number
   force_charge_threshold_kw:number;force_charge_entry_kw:number;force_discharge_threshold_kw:number
   force_discharge_export_min_kw:number;optimization_horizon_hours:number
+  load_profile?:number[]|null
   prices:SimPrice[];immersion:SimImmersionInput|null
 }
 export interface SimPeriodResult {
@@ -81,6 +82,7 @@ export interface SnapshotResponse {
   export_price_pence:number;assumed_load_kw:number;battery_wear_cost_pence:number
   force_charge_threshold_kw:number;force_charge_entry_kw:number;force_discharge_threshold_kw:number
   force_discharge_export_min_kw:number;optimization_horizon_hours:number
+  load_profile:number[]
   prices:SimPrice[]
 }
 

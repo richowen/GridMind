@@ -84,6 +84,8 @@ export default function DevSim(){
         force_discharge_threshold_kw:s.force_discharge_threshold_kw,
         force_discharge_export_min_kw:s.force_discharge_export_min_kw,
         optimization_horizon_hours:s.optimization_horizon_hours,
+        // The learned load profile lines up with the snapshot's prices — keep them together
+        load_profile:s.prices.length?s.load_profile:r.load_profile,
         prices:s.prices.length?s.prices:r.prices,
       }))
     }catch(e:any){setError(e?.message??'Snapshot failed')}

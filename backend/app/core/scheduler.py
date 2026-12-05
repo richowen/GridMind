@@ -166,6 +166,7 @@ async def optimization_loop():
         # Live battery voltage (sensor.foxinverter_invbatvolt) — used both for kW→amps
         # discharge conversion and for amps→kW BMS charge rate conversion
         live_battery_voltage = await ha_client.get_battery_voltage()
+        load_energy_today = await ha_client.get_load_energy_today()
         live_charge_rate = (
             live_charge_rate_amps * live_battery_voltage / 1000
             if (live_charge_rate_amps is not None and live_battery_voltage)
@@ -240,6 +241,11 @@ async def optimization_loop():
                 solar_forecast_remaining_kwh=solar_forecast_today,
             )
 
+            from app.core.load_profile import load_profile_from_db
+            load_profile = load_profile_from_db(
+                db, now, price_periods, get_setting_float("assumed_load_kw", 2.0)
+            )
+
             inp = OptimizationInput(
                 battery_soc=soc,
                 solar_power_kw=solar or 0.0,
@@ -249,6 +255,7 @@ async def optimization_loop():
                 live_battery_voltage_v=live_battery_voltage,
                 vpp_event=vpp_event,
                 current_mode=battery_mode,
+                load_profile=load_profile,
                 calibration_due=is_calibration_due(
                     db, now, get_setting_int("battery_calibration_interval_days", 14)
                 ),
@@ -287,6 +294,7 @@ async def optimization_loop():
                 solar_forecast_today_kwh=solar_forecast_today,
                 solar_forecast_next_hour_kw=solar_forecast_1hr,
                 current_price_pence=current_price,
+                load_energy_today_kwh=load_energy_today,
             )
             db.add(state_record)
             db.commit()

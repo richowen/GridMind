@@ -52,3 +52,23 @@ async def test_optimization_loop_passes_current_inverter_mode():
     with patch("app.core.optimizer.run_optimization", fake_run):
         await _run_loop(soc=50.0, mode="Force Charge")
     assert captured["inp"].current_mode == "Force Charge"
+
+
+@pytest.mark.asyncio
+async def test_optimization_loop_uses_load_profile_and_records_counter():
+    from app.core.optimizer import OptimizationOutput
+    from app.services.home_assistant import ha_client
+    captured = {}
+
+    async def fake_run(inp):
+        captured["inp"] = inp
+        return OptimizationOutput("Self Use", 25, "test", "optimal", 0.0, 0.0)
+
+    with patch("app.core.optimizer.run_optimization", fake_run), \
+         patch("app.core.load_profile.load_profile_from_db", MagicMock(return_value=[1.5] * 4)), \
+         patch.object(ha_client, "get_load_energy_today", AsyncMock(return_value=12.3)):
+        session_local, _ = await _run_loop(soc=50.0)
+    assert captured["inp"].load_profile == [1.5] * 4
+    added = [c.args[0] for c in session_local.return_value.add.call_args_list]
+    states = [a for a in added if type(a).__name__ == "SystemState"]
+    assert states and states[0].load_energy_today_kwh == 12.3

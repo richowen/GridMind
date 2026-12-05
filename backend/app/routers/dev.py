@@ -93,7 +93,6 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
     g_imp = req.grid_import_limit_kw
     g_exp = req.grid_export_limit_kw
     export_p = req.export_price_pence
-    load = req.assumed_load_kw
     wear = req.battery_wear_cost_pence
     # Hold rule (mirrors BatteryOptimizer): higher bar to start than to stay
     fc_thresh = (req.force_charge_threshold_kw if req.current_mode == "Force Charge"
@@ -111,6 +110,9 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
     # Per-slot solar generation
     peak_kw = req.solar_power_kw * req.solar_scale
     solar_slots = _build_solar_slots(req.solar_profile, peak_kw, 48)[:n]
+    # Per-slot load (mirrors BatteryOptimizer): learned profile, else assumed_load_kw
+    lp = req.load_profile or []
+    load = [lp[t] if t < len(lp) else req.assumed_load_kw for t in range(n)]
 
     prob = pulp.LpProblem("sim", pulp.LpMinimize)
     gi = [pulp.LpVariable(f"gi_{t}", 0, g_imp) for t in range(n)]
@@ -129,7 +131,7 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
 
     inv_eff = 1.0 / eff
     for t in range(n):
-        prob += load + ch[t] + ge[t] == solar_slots[t] + di[t] + gi[t]
+        prob += load[t] + ch[t] + ge[t] == solar_slots[t] + di[t] + gi[t]
         # No simultaneous import/export or charge/discharge (mirrors BatteryOptimizer)
         prob += gi[t] <= g_imp * imp_on[t]
         prob += ge[t] <= g_exp * (1 - imp_on[t])
@@ -274,6 +276,10 @@ def snapshot(db=None):
             {"valid_from": p.valid_from.isoformat() + "Z", "price_pence": float(p.price_pence)}
             for p in prices_rows
         ]
+        from app.core.load_profile import load_profile_from_db
+        load_profile = load_profile_from_db(
+            db, now, prices_rows, float(settings.get("assumed_load_kw", 2.0))
+        )
     finally:
         db.close()
 
@@ -298,6 +304,7 @@ def snapshot(db=None):
         "grid_export_limit_kw": _f("grid_export_limit_kw", 5.0),
         "export_price_pence": _f("export_price_pence", 15.0),
         "assumed_load_kw": _f("assumed_load_kw", 2.0),
+        "load_profile": load_profile,
         "force_charge_threshold_kw": _f("force_charge_threshold_kw", 0.5),
         "force_charge_entry_kw": _f("force_charge_entry_kw", 1.5),
         "force_discharge_threshold_kw": _f("force_discharge_threshold_kw", 0.5),
