@@ -11,6 +11,7 @@ from typing import List, Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
+from app.auth import WS_UNAUTHORIZED, auth_enabled, key_is_valid
 from app.utils import utcnow
 
 logger = logging.getLogger(__name__)
@@ -81,8 +82,9 @@ class WebSocketManager:
     def __init__(self):
         self.active_connections: List[WebSocket] = []
 
-    async def connect(self, websocket: WebSocket) -> None:
-        await websocket.accept()
+    async def connect(self, websocket: WebSocket, already_accepted: bool = False) -> None:
+        if not already_accepted:
+            await websocket.accept()
         self.active_connections.append(websocket)
         logger.debug(f"WebSocket connected. Total: {len(self.active_connections)}")
 
@@ -102,9 +104,32 @@ class WebSocketManager:
         for conn in disconnected:
             self.disconnect(conn)
 
+    async def _authenticate(self, websocket: WebSocket) -> bool:
+        """Accept, then require {"type": "auth", "key": ...} as the first message within 5s.
+
+        Only after this succeeds is the socket added to the broadcast list, so an
+        unauthenticated client never receives any data.
+        """
+        await websocket.accept()
+        try:
+            msg = await asyncio.wait_for(websocket.receive_json(), timeout=5)
+        except Exception:
+            await websocket.close(code=WS_UNAUTHORIZED)
+            return False
+        key = msg.get("key") if isinstance(msg, dict) and msg.get("type") == "auth" else None
+        if not key_is_valid(key):
+            await websocket.close(code=WS_UNAUTHORIZED)
+            return False
+        return True
+
     async def handle(self, websocket: WebSocket) -> None:
-        """Full WebSocket lifecycle: connect, send initial state, receive messages, disconnect."""
-        await self.connect(websocket)
+        """Full WebSocket lifecycle: authenticate, connect, send initial state, receive messages, disconnect."""
+        if auth_enabled():
+            if not await self._authenticate(websocket):
+                return
+            await self.connect(websocket, already_accepted=True)
+        else:
+            await self.connect(websocket)
 
         # Send complete current state immediately on connect so the browser
         # doesn't show null values until the next 5-minute optimization tick.

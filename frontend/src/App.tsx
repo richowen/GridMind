@@ -1,6 +1,7 @@
 /** Root app component — sets up React Router with a top pill-nav shell (no sidebar). */
 
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import AuthGate from '@/components/layout/AuthGate'
 import Header from '@/components/layout/Header'
 import Dashboard from '@/pages/Dashboard'
 import Prices from '@/pages/Prices'
@@ -38,7 +39,9 @@ function AppShell() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AppShell />
+      <AuthGate>
+        <AppShell />
+      </AuthGate>
     </BrowserRouter>
   )
 }
