@@ -166,3 +166,14 @@ def test_temp_target_uses_uk_local_time():
         assert engine._temp_target_requires_heating(target, 50.0) is False  # 2h away, needs 1h
     with patch("app.core.rules_engine.local_now", return_value=datetime(2026, 7, 1, 6, 15)):
         assert engine._temp_target_requires_heating(target, 50.0) is True   # 45min away, needs 1h
+
+
+def test_and_rule_with_unavailable_soc_does_not_fire():
+    """'Very Cheap + Full Battery': if the SOC sensor is unavailable the SOC
+    condition can't be confirmed, so the rule must not fire on price alone."""
+    rule = _make_rule(price_enabled=True, price_op="<", price_thresh=2.0,
+                      soc_enabled=True, soc_op=">=", soc_thresh=95.0, logic="AND")
+    state = SystemState(battery_soc=None, solar_power_kw=0.0, current_price_pence=1.0)
+    d = engine.evaluate(DEVICE, state, None, None, [], [rule])
+    assert d.action is False
+    assert d.source == "default"

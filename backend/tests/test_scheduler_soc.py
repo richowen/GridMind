@@ -1,0 +1,39 @@
+"""optimization_loop must not act on the inverter when the SOC reading is missing."""
+from contextlib import ExitStack
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+
+async def _run_loop(soc):
+    """Run one optimization cycle with HA mocked; return (SessionLocal mock, apply_battery mock)."""
+    from app.core import scheduler
+    from app.core.action_executor import action_executor
+    from app.services.home_assistant import ha_client
+
+    readings = {
+        "get_battery_soc": soc, "get_solar_power": 0.0, "get_solar_forecast_today": None,
+        "get_solar_forecast_1hr": None, "get_battery_mode": "Self Use",
+        "get_charge_rate_amps": 40.0, "get_battery_voltage": 390.0,
+    }
+    with ExitStack() as stack:
+        for name, value in readings.items():
+            stack.enter_context(patch.object(ha_client, name, AsyncMock(return_value=value)))
+        session_local = stack.enter_context(patch("app.database.SessionLocal", MagicMock()))
+        apply_battery = stack.enter_context(patch.object(action_executor, "apply_battery", AsyncMock()))
+        await scheduler.optimization_loop()
+    return session_local, apply_battery
+
+
+@pytest.mark.asyncio
+async def test_optimization_loop_skips_cycle_when_soc_unavailable():
+    session_local, apply_battery = await _run_loop(soc=None)
+    session_local.assert_not_called()
+    apply_battery.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_optimization_loop_runs_when_soc_available():
+    """Control: with a real SOC reading the cycle proceeds to the DB."""
+    session_local, _ = await _run_loop(soc=0.0)
+    session_local.assert_called_once()

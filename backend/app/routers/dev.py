@@ -11,7 +11,7 @@ from fastapi import APIRouter
 import pulp
 
 import app.core.settings_cache as _sc
-from app.core.optimizer import PricePeriod
+from app.core.optimizer import PricePeriod, soc_floor_kwh
 from app.core.rules_engine import RulesEngine, SystemState as RulesState
 from app.schemas.dev import (
     SimRequest, SimResponse, SimPeriodResult, SimImmersionResult,
@@ -91,12 +91,13 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
     g_exp = req.grid_export_limit_kw
     export_p = req.export_price_pence
     load = req.assumed_load_kw
+    wear = req.battery_wear_cost_pence
     fc_thresh = req.force_charge_threshold_kw
     fd_thresh = req.force_discharge_threshold_kw
     fd_exp_min = req.force_discharge_export_min_kw
 
-    if req.live_charge_rate_kw and req.live_charge_rate_kw > 0:
-        max_c = min(max_c, req.live_charge_rate_kw)
+    # Live BMS limit caps period 0 only (mirrors BatteryOptimizer)
+    max_c0 = min(max_c, req.live_charge_rate_kw) if req.live_charge_rate_kw and req.live_charge_rate_kw > 0 else max_c
 
     n = min(len(prices), req.optimization_horizon_hours * 2)
     periods = prices[:n]
@@ -109,18 +110,25 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
     prob = pulp.LpProblem("sim", pulp.LpMinimize)
     gi = [pulp.LpVariable(f"gi_{t}", 0, g_imp) for t in range(n)]
     ge = [pulp.LpVariable(f"ge_{t}", 0, g_exp) for t in range(n)]
-    ch = [pulp.LpVariable(f"ch_{t}", 0, max_c) for t in range(n)]
+    ch = [pulp.LpVariable(f"ch_{t}", 0, max_c0 if t == 0 else max_c) for t in range(n)]
     di = [pulp.LpVariable(f"di_{t}", 0, max_d) for t in range(n)]
-    soc = [pulp.LpVariable(f"soc_{t}", min_soc*cap, max_soc*cap) for t in range(n)]
+    init_soc = req.battery_soc / 100.0 * cap
+    soc = [pulp.LpVariable(f"soc_{t}", soc_floor_kwh(t, init_soc, min_soc*cap), max_soc*cap) for t in range(n)]
+    imp_on = [pulp.LpVariable(f"imp_on_{t}", cat="Binary") for t in range(n)]
+    chg_on = [pulp.LpVariable(f"chg_on_{t}", cat="Binary") for t in range(n)]
 
     prob += pulp.lpSum(
-        gi[t]*pvals[t]*0.5 - ge[t]*export_p*0.5 for t in range(n)
+        gi[t]*pvals[t]*0.5 - ge[t]*export_p*0.5 + di[t]*wear*0.5 for t in range(n)
     )
 
-    init_soc = req.battery_soc / 100.0 * cap
     inv_eff = 1.0 / eff
     for t in range(n):
         prob += load + ch[t] + ge[t] == solar_slots[t] + di[t] + gi[t]
+        # No simultaneous import/export or charge/discharge (mirrors BatteryOptimizer)
+        prob += gi[t] <= g_imp * imp_on[t]
+        prob += ge[t] <= g_exp * (1 - imp_on[t])
+        prob += ch[t] <= max_c * chg_on[t]
+        prob += di[t] <= max_d * (1 - chg_on[t])
         prev = init_soc if t == 0 else soc[t-1]
         prob += soc[t] == prev + ch[t]*eff*0.5 - di[t]*inv_eff*0.5
 
@@ -279,6 +287,7 @@ def snapshot(db=None):
         "force_charge_threshold_kw": _f("force_charge_threshold_kw", 0.5),
         "force_discharge_threshold_kw": _f("force_discharge_threshold_kw", 0.5),
         "force_discharge_export_min_kw": _f("force_discharge_export_min_kw", 0.05),
+        "battery_wear_cost_pence": _f("battery_wear_cost_pence", 2.0),
         "optimization_horizon_hours": _i("optimization_horizon_hours", 24),
         "prices": prices,
     }
@@ -303,6 +312,7 @@ def simulate(req: SimRequest):
         "force_charge_threshold_kw": req.force_charge_threshold_kw,
         "force_discharge_threshold_kw": req.force_discharge_threshold_kw,
         "force_discharge_export_min_kw": req.force_discharge_export_min_kw,
+        "battery_wear_cost_pence": req.battery_wear_cost_pence,
         "optimization_horizon_hours": req.optimization_horizon_hours,
     }
 
@@ -362,7 +372,12 @@ def _trace_rule(rule, state: RulesState, device_temp) -> RuleTrace:
         return ConditionTrace(type=ctype, enabled=True, skipped=False, actual_value=actual, operator=op, threshold=threshold, passed=passed)
 
     conditions.append(_ct("price", rule.price_enabled, state.current_price_pence, rule.price_operator, rule.price_threshold_pence))
-    conditions.append(_ct("soc", rule.soc_enabled, state.battery_soc, rule.soc_operator, rule.soc_threshold_percent))
+    if rule.soc_enabled and state.battery_soc is None:
+        # Mirrors rules_engine: unavailable SOC fails the condition (not skipped)
+        conditions.append(ConditionTrace(type="soc", enabled=True, skipped=False, actual_value=None,
+                                         operator=rule.soc_operator, threshold=rule.soc_threshold_percent, passed=False))
+    else:
+        conditions.append(_ct("soc", rule.soc_enabled, state.battery_soc, rule.soc_operator, rule.soc_threshold_percent))
     conditions.append(_ct("solar", rule.solar_enabled, state.solar_power_kw, rule.solar_operator, rule.solar_threshold_kw))
     conditions.append(_ct("temp", rule.temp_enabled, device_temp, rule.temp_operator, rule.temp_threshold_c))
 

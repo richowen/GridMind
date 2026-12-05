@@ -94,3 +94,95 @@ def test_live_battery_voltage_affects_amps():
     r_low = _run(soc=80.0, solar=0.0, prices=prices, live_battery_voltage_v=48.0)
     r_high = _run(soc=80.0, solar=0.0, prices=prices, live_battery_voltage_v=96.0)
     assert r_high.recommended_discharge_current < r_low.recommended_discharge_current
+
+
+# ── Battery measurement audit (2026-12) ─────────────────────────────────────
+
+def test_live_bms_cap_only_limits_current_period():
+    """The BMS charge limit is a 'right now' reading (it tapers to ~2 kW near
+    full). It must not cap charging in later periods: with an expensive period 0
+    (no charging wanted now), a capped and an uncapped run plan the same day."""
+    prices = make_varying_prices([30.0]*2 + [2.0]*8 + [30.0]*38)
+    uncapped = _run(soc=20.0, solar=0.0, prices=prices)
+    capped = _run(soc=20.0, solar=0.0, prices=prices, live_charge_rate_kw=1.0)
+    assert capped.objective_value == pytest.approx(uncapped.objective_value, abs=0.01)
+
+
+def test_no_grid_passthrough_export(mock_settings):
+    """Export must come from solar or battery, never straight from an import.
+    Battery pinned at 10% (min == max) so it can do nothing, no solar, import
+    (8p) cheaper than export (15p): the only physical plan is importing the
+    2 kW load every period."""
+    import app.core.settings_cache as sc
+    sc._cache["battery_max_soc"] = "10"
+    r = _run(soc=10.0, solar=0.0, prices=make_prices(48, 8.0))
+    assert r.optimization_status == "optimal"
+    assert r.objective_value == pytest.approx(2.0 * 8.0 * 0.5 * 48, abs=0.01)
+    assert r.recommended_mode == "Self Use"
+
+
+def test_soc_below_min_does_not_force_peak_charge(mock_settings):
+    """The BMS lets SOC dip to 8-9% under a 10% min_soc. That must not force a
+    grid charge at a peak price just to climb back over the floor."""
+    import app.core.settings_cache as sc
+    sc._cache["battery_capacity_kwh"] = "20.5"
+    prices = make_varying_prices([78.0]*6 + [20.0]*42)
+    r = _run(soc=7.0, solar=0.0, prices=prices, live_battery_voltage_v=390.0)
+    assert r.optimization_status == "optimal"
+    assert r.recommended_mode == "Self Use"
+
+
+def test_soc_floor_is_min_soc_when_starting_above_it():
+    from app.core.optimizer import soc_floor_kwh
+    assert soc_floor_kwh(0, initial_soc_kwh=5.0, min_soc_kwh=2.0) == 2.0
+    assert soc_floor_kwh(30, initial_soc_kwh=5.0, min_soc_kwh=2.0) == 2.0
+
+
+def test_soc_floor_ramps_back_up_from_below_min():
+    """Starting under min_soc: no climb required in period 0, a steady rise after,
+    and back to the full min_soc floor once the ramp completes."""
+    from app.core.optimizer import soc_floor_kwh, SOC_FLOOR_RAMP_PERIODS
+    floors = [soc_floor_kwh(t, initial_soc_kwh=1.6, min_soc_kwh=2.0) for t in range(40)]
+    assert floors[0] == pytest.approx(1.6)
+    assert all(b >= a for a, b in zip(floors, floors[1:]))
+    assert floors[SOC_FLOOR_RAMP_PERIODS] == pytest.approx(2.0)
+    assert floors[-1] == pytest.approx(2.0)
+
+
+# Go-style night: 9.4p for 5 h then 33.3p; export 12p. Selling at 12p and
+# refilling at 9.4p clears ~1.6p/kWh after losses — less than battery wear.
+# Period 0 exports at 12.3p so it is uniquely the best slot to sell in (otherwise
+# the LP is indifferent about *when* in the night it cycles).
+_GO_NIGHT = [9.4]*10 + [33.33]*38
+
+
+def _go_night_prices():
+    prices = make_varying_prices(_GO_NIGHT)
+    prices[0].export_price_pence = 12.3
+    return prices
+
+
+def test_overnight_cycling_happens_without_wear_cost(mock_settings):
+    """Control: with wear cost 0 the marginal 12p/9.4p cycle is taken."""
+    import app.core.settings_cache as sc
+    sc._cache.update(battery_capacity_kwh="20.5", export_price_pence="12", battery_wear_cost_pence="0")
+    r = _run(soc=60.0, solar=0.0, prices=_go_night_prices())
+    assert r.recommended_mode == "Force Discharge"
+
+
+def test_wear_cost_stops_marginal_overnight_cycling(mock_settings):
+    import app.core.settings_cache as sc
+    sc._cache.update(battery_capacity_kwh="20.5", export_price_pence="12", battery_wear_cost_pence="2")
+    r = _run(soc=60.0, solar=0.0, prices=_go_night_prices())
+    assert r.recommended_mode != "Force Discharge"
+
+
+def test_wear_cost_still_exports_into_vpp_event(mock_settings):
+    """A 100p VPP export easily beats 2p wear — Force Discharge must survive."""
+    import app.core.settings_cache as sc
+    from tests.conftest import make_varying_prices as mvp
+    sc._cache.update(battery_capacity_kwh="20.5", battery_wear_cost_pence="2")
+    prices = mvp([33.33]*48)
+    prices[0].export_price_pence = 100.0
+    r = _run(soc=80.0, solar=0.0, prices=prices)
+    assert r.recommended_mode == "Force Discharge"

@@ -146,6 +146,12 @@ async def optimization_loop():
             else None
         )
 
+        # SOC drives every battery decision — never guess it. Skip the cycle and
+        # leave the inverter in its current mode until a real reading returns.
+        if soc is None:
+            logger.warning("optimization_loop: battery SOC unavailable — skipping this cycle")
+            return
+
         # Single DB session for the entire optimization cycle
         db = SessionLocal()
         try:
@@ -209,7 +215,7 @@ async def optimization_loop():
             )
 
             inp = OptimizationInput(
-                battery_soc=soc or 50.0,
+                battery_soc=soc,
                 solar_power_kw=solar or 0.0,
                 prices=price_periods,
                 solar_forecast_profile=solar_profile,

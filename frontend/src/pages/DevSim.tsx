@@ -78,6 +78,7 @@ export default function DevSim(){
         grid_export_limit_kw:s.grid_export_limit_kw,
         export_price_pence:s.export_price_pence,
         assumed_load_kw:s.assumed_load_kw,
+        battery_wear_cost_pence:s.battery_wear_cost_pence,
         force_charge_threshold_kw:s.force_charge_threshold_kw,
         force_discharge_threshold_kw:s.force_discharge_threshold_kw,
         force_discharge_export_min_kw:s.force_discharge_export_min_kw,
@@ -195,6 +196,7 @@ export default function DevSim(){
             <Field label="Max Charge kW" value={req.battery_max_charge_kw} onChange={v=>set('battery_max_charge_kw',v)} step="0.1" min={0}/>
             <Field label="Max Discharge kW" value={req.battery_max_discharge_kw} onChange={v=>set('battery_max_discharge_kw',v)} step="0.1" min={0}/>
             <Field label="Efficiency (0-1)" value={req.battery_efficiency} onChange={v=>set('battery_efficiency',v)} step="0.01" min={0.5} max={1}/>
+            <Field label="Wear cost p/kWh" value={req.battery_wear_cost_pence} onChange={v=>set('battery_wear_cost_pence',v)} step="0.1" min={0}/>
             <Field label="Min SOC %" value={req.battery_min_soc} onChange={v=>set('battery_min_soc',v)} step="1" min={0} max={100}/>
             <Field label="Max SOC %" value={req.battery_max_soc} onChange={v=>set('battery_max_soc',v)} step="1" min={0} max={100}/>
             <Field label="Battery Voltage V" value={req.battery_voltage_v} onChange={v=>set('battery_voltage_v',v)} step="1" min={12}/>
