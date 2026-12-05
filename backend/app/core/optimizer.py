@@ -54,6 +54,9 @@ class OptimizationInput:
     # True when the fortnightly full-charge SOC calibration is due (see
     # scheduler.is_calibration_due): the plan must reach max_soc somewhere.
     calibration_due: bool = field(default=False)
+    # Inverter work mode right now (from HA). Drives the Force Charge hold rule:
+    # starting needs force_charge_entry_kw, staying on needs only the threshold.
+    current_mode: Optional[str] = field(default=None)
 
 
 @dataclass
@@ -208,6 +211,11 @@ class BatteryOptimizer:
         wear_cost_pence     = get_setting_float("battery_wear_cost_pence", 2.0)
         # FIX (5): Configurable Force Charge decision threshold
         force_charge_threshold_kw = get_setting_float("force_charge_threshold_kw", 0.5)
+        # Hold rule: a higher bar to *start* Force Charge than to *stay* in it,
+        # so small top-ups near the threshold don't flip modes every 5 minutes.
+        force_charge_entry_kw = max(
+            get_setting_float("force_charge_entry_kw", 1.5), force_charge_threshold_kw
+        )
         # Independent Force Discharge threshold and export guard (Issue 21)
         force_discharge_threshold_kw = get_setting_float("force_discharge_threshold_kw", force_charge_threshold_kw)
         force_discharge_export_min_kw = get_setting_float("force_discharge_export_min_kw", 0.05)
@@ -409,7 +417,9 @@ class BatteryOptimizer:
                 f"LP optimal: charging {charge_0:.2f} kW at {period_prices[0]:.1f}p "
                 f"— fortnightly full charge for SOC calibration"
             )
-        elif charge_0 >= force_charge_threshold_kw:
+        elif charge_0 >= (
+            force_charge_threshold_kw if inp.current_mode == "Force Charge" else force_charge_entry_kw
+        ):
             mode = "Force Charge"
             if vpp_precharge_active:
                 reason = (

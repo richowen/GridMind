@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
-async def _run_loop(soc):
+async def _run_loop(soc, mode="Self Use"):
     """Run one optimization cycle with HA mocked; return (SessionLocal mock, apply_battery mock)."""
     from app.core import scheduler
     from app.core.action_executor import action_executor
@@ -13,7 +13,7 @@ async def _run_loop(soc):
 
     readings = {
         "get_battery_soc": soc, "get_solar_power": 0.0, "get_solar_forecast_today": None,
-        "get_solar_forecast_1hr": None, "get_battery_mode": "Self Use",
+        "get_solar_forecast_1hr": None, "get_battery_mode": mode,
         "get_charge_rate_amps": 40.0, "get_battery_voltage": 390.0,
     }
     with ExitStack() as stack:
@@ -37,3 +37,18 @@ async def test_optimization_loop_runs_when_soc_available():
     """Control: with a real SOC reading the cycle proceeds to the DB."""
     session_local, _ = await _run_loop(soc=0.0)
     session_local.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_optimization_loop_passes_current_inverter_mode():
+    """The hold rule needs to know what mode the inverter is in right now."""
+    from app.core.optimizer import OptimizationOutput
+    captured = {}
+
+    async def fake_run(inp):
+        captured["inp"] = inp
+        return OptimizationOutput("Self Use", 25, "test", "optimal", 0.0, 0.0)
+
+    with patch("app.core.optimizer.run_optimization", fake_run):
+        await _run_loop(soc=50.0, mode="Force Charge")
+    assert captured["inp"].current_mode == "Force Charge"

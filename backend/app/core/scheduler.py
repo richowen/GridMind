@@ -248,6 +248,7 @@ async def optimization_loop():
                 live_charge_rate_kw=live_charge_rate,
                 live_battery_voltage_v=live_battery_voltage,
                 vpp_event=vpp_event,
+                current_mode=battery_mode,
                 calibration_due=is_calibration_due(
                     db, now, get_setting_int("battery_calibration_interval_days", 14)
                 ),

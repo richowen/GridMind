@@ -80,6 +80,7 @@ export default function DevSim(){
         assumed_load_kw:s.assumed_load_kw,
         battery_wear_cost_pence:s.battery_wear_cost_pence,
         force_charge_threshold_kw:s.force_charge_threshold_kw,
+        force_charge_entry_kw:s.force_charge_entry_kw,
         force_discharge_threshold_kw:s.force_discharge_threshold_kw,
         force_discharge_export_min_kw:s.force_discharge_export_min_kw,
         optimization_horizon_hours:s.optimization_horizon_hours,
@@ -211,6 +212,7 @@ export default function DevSim(){
             <Field label="Export Price p/kWh" value={req.export_price_pence} onChange={v=>set('export_price_pence',v)} step="0.1" min={0}/>
             <Field label="Assumed Load kW" value={req.assumed_load_kw} onChange={v=>set('assumed_load_kw',v)} step="0.1" min={0}/>
             <Field label="Force Charge Threshold kW" value={req.force_charge_threshold_kw} onChange={v=>set('force_charge_threshold_kw',v)} step="0.1" min={0}/>
+            <Field label="Force Charge Start kW" value={req.force_charge_entry_kw} onChange={v=>set('force_charge_entry_kw',v)} step="0.1" min={0}/>
             <Field label="Force Discharge Threshold kW" value={req.force_discharge_threshold_kw} onChange={v=>set('force_discharge_threshold_kw',v)} step="0.1" min={0}/>
             <Field label="Force Discharge Export Min kW" value={req.force_discharge_export_min_kw} onChange={v=>set('force_discharge_export_min_kw',v)} step="0.01" min={0}/>
             <Field label="Opt Horizon Hours" value={req.optimization_horizon_hours} onChange={v=>set('optimization_horizon_hours',v)} step="1" min={1} max={48}/>

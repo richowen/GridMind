@@ -95,7 +95,9 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
     export_p = req.export_price_pence
     load = req.assumed_load_kw
     wear = req.battery_wear_cost_pence
-    fc_thresh = req.force_charge_threshold_kw
+    # Hold rule (mirrors BatteryOptimizer): higher bar to start than to stay
+    fc_thresh = (req.force_charge_threshold_kw if req.current_mode == "Force Charge"
+                 else max(req.force_charge_entry_kw, req.force_charge_threshold_kw))
     fd_thresh = req.force_discharge_threshold_kw
     fd_exp_min = req.force_discharge_export_min_kw
 
@@ -297,6 +299,7 @@ def snapshot(db=None):
         "export_price_pence": _f("export_price_pence", 15.0),
         "assumed_load_kw": _f("assumed_load_kw", 2.0),
         "force_charge_threshold_kw": _f("force_charge_threshold_kw", 0.5),
+        "force_charge_entry_kw": _f("force_charge_entry_kw", 1.5),
         "force_discharge_threshold_kw": _f("force_discharge_threshold_kw", 0.5),
         "force_discharge_export_min_kw": _f("force_discharge_export_min_kw", 0.05),
         "battery_wear_cost_pence": _f("battery_wear_cost_pence", 2.0),
@@ -322,6 +325,7 @@ def simulate(req: SimRequest):
         "export_price_pence": req.export_price_pence,
         "assumed_load_kw": req.assumed_load_kw,
         "force_charge_threshold_kw": req.force_charge_threshold_kw,
+        "force_charge_entry_kw": req.force_charge_entry_kw,
         "force_discharge_threshold_kw": req.force_discharge_threshold_kw,
         "force_discharge_export_min_kw": req.force_discharge_export_min_kw,
         "battery_wear_cost_pence": req.battery_wear_cost_pence,

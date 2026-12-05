@@ -24,7 +24,7 @@ export interface SimRequest {
   battery_min_soc:number;battery_max_soc:number;battery_voltage_v:number
   grid_import_limit_kw:number;grid_export_limit_kw:number
   export_price_pence:number;assumed_load_kw:number;battery_wear_cost_pence:number
-  force_charge_threshold_kw:number;force_discharge_threshold_kw:number
+  force_charge_threshold_kw:number;force_charge_entry_kw:number;force_discharge_threshold_kw:number
   force_discharge_export_min_kw:number;optimization_horizon_hours:number
   prices:SimPrice[];immersion:SimImmersionInput|null
 }
@@ -54,7 +54,7 @@ export const DEFAULT_SIM_REQUEST: SimRequest = {
   battery_capacity_kwh:20,battery_max_charge_kw:10.5,battery_max_discharge_kw:5,
   battery_efficiency:0.95,battery_min_soc:10,battery_max_soc:100,battery_voltage_v:48,
   grid_import_limit_kw:15,grid_export_limit_kw:5,export_price_pence:15,assumed_load_kw:2,battery_wear_cost_pence:2,
-  force_charge_threshold_kw:0.5,force_discharge_threshold_kw:0.5,
+  force_charge_threshold_kw:0.5,force_charge_entry_kw:1.5,force_discharge_threshold_kw:0.5,
   force_discharge_export_min_kw:0.05,optimization_horizon_hours:24,
   prices:[],immersion:null,
 }
@@ -79,7 +79,7 @@ export interface SnapshotResponse {
   battery_min_soc:number;battery_max_soc:number;battery_voltage_v:number
   grid_import_limit_kw:number;grid_export_limit_kw:number
   export_price_pence:number;assumed_load_kw:number;battery_wear_cost_pence:number
-  force_charge_threshold_kw:number;force_discharge_threshold_kw:number
+  force_charge_threshold_kw:number;force_charge_entry_kw:number;force_discharge_threshold_kw:number
   force_discharge_export_min_kw:number;optimization_horizon_hours:number
   prices:SimPrice[]
 }

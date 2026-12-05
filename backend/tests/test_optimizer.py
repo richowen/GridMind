@@ -70,13 +70,14 @@ def test_solar_exceeds_load_no_force_charge():
 
 
 def test_live_bms_cap_limits_charge():
-    """live_charge_rate_kw=1.0 should cap effective charge to 1.0 kW."""
-    # Very cheap price to trigger Force Charge, but BMS only allows 1 kW
+    """live_charge_rate_kw=2.0 should cap effective charge to 2.0 kW."""
+    # Very cheap price to trigger Force Charge, but BMS only allows 2 kW
     prices = make_varying_prices([1.0] + [30.0]*47)
-    r = _run(soc=10.0, solar=0.0, prices=prices, live_charge_rate_kw=1.0)
+    r = _run(soc=10.0, solar=0.0, prices=prices, live_charge_rate_kw=2.0)
     assert r.optimization_status == "optimal"
-    # Force Charge threshold is 0.5 kW; 1.0 kW cap still permits it
+    # Force Charge entry threshold is 1.5 kW; a 2.0 kW cap still permits it
     assert r.recommended_mode == "Force Charge"
+    assert "2.00 kW" in r.decision_reason
 
 
 def test_per_period_solar_profile_used():
@@ -226,3 +227,28 @@ def test_flat_cheap_window_charges_from_the_start(mock_settings):
     prices = make_varying_prices([9.4]*9 + [33.33]*39)
     assert _run(soc=40.0, solar=0.0, prices=prices).recommended_mode == "Force Charge"
     assert _run(soc=40.0, solar=0.0, prices=prices, calibration_due=True).recommended_mode == "Force Charge"
+
+
+# ── Hold rule (hysteresis) for Force Charge ─────────────────────────────────
+# A cheap period 0 with the BMS capping charging at 1 kW gives a planned charge
+# of exactly 1 kW: between the 0.5 kW "stay" and the 1.5 kW "start" thresholds.
+_CHEAP_NOW = [1.0] + [30.0]*47
+
+
+def test_small_top_up_does_not_start_force_charge():
+    r = _run(soc=10.0, solar=0.0, prices=make_varying_prices(_CHEAP_NOW),
+             live_charge_rate_kw=1.0, current_mode="Self Use")
+    assert r.recommended_mode == "Self Use"
+
+
+def test_force_charge_already_running_continues_on_small_top_up():
+    r = _run(soc=10.0, solar=0.0, prices=make_varying_prices(_CHEAP_NOW),
+             live_charge_rate_kw=1.0, current_mode="Force Charge")
+    assert r.recommended_mode == "Force Charge"
+
+
+def test_force_charge_stops_below_stay_threshold():
+    """Already charging, but the plan wants < 0.5 kW now: drop out."""
+    r = _run(soc=10.0, solar=0.0, prices=make_varying_prices(_CHEAP_NOW),
+             live_charge_rate_kw=0.3, current_mode="Force Charge")
+    assert r.recommended_mode == "Self Use"
