@@ -1,15 +1,15 @@
-"""018 — Record the inverter's daily load-energy counter for the time-of-day load profile.
+"""019 — Record the inverter's daily load-energy counter for the time-of-day load profile.
 
-Revision ID: 018
-Revises: 017
+Revision ID: 019
+Revises: 018
 Create Date: 2026-12-05
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "018"
-down_revision = "017"
+revision = "019"
+down_revision = "018"
 branch_labels = None
 depends_on = None
 
