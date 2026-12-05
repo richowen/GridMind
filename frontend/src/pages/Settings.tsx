@@ -70,6 +70,14 @@ export default function Settings() {
     setEdits(prev => ({ ...prev, [key]: value }))
   }
 
+  // Blank means "keep the saved secret", so an emptied field is not an edit.
+  const handleSecretChange = (key: string, value: string) => {
+    setEdits(prev => {
+      const { [key]: _removed, ...rest } = prev
+      return value === '' ? rest : { ...rest, [key]: value }
+    })
+  }
+
   const getValue = (setting: SettingOut) => edits[setting.key] ?? setting.value
 
   const hasEdits = Object.keys(edits).length > 0
@@ -108,6 +116,17 @@ export default function Settings() {
                         <option key={o.value} value={o.value}>{o.label}</option>
                       ))}
                     </select>
+                  ) : setting.is_secret ? (
+                    // Credentials are never sent to the browser. Leave blank to keep the saved
+                    // value; typing a new one replaces it on save.
+                    <input
+                      type="password"
+                      autoComplete="new-password"
+                      value={edits[setting.key] ?? ''}
+                      placeholder={setting.value ? 'Saved — type to replace' : 'Not set'}
+                      onChange={e => handleSecretChange(setting.key, e.target.value)}
+                      className="flex-1 bg-background border border-border rounded-lg px-3 py-1.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-signal"
+                    />
                   ) : (
                   <input
                     type={setting.value_type === 'bool' ? 'checkbox' : 'text'}

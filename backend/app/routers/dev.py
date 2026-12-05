@@ -368,8 +368,8 @@ def _trace_rule(rule, state: RulesState, device_temp) -> RuleTrace:
 
     # Time condition
     if rule.time_enabled:
-        from datetime import datetime as _dt
-        now_t = _dt.now().time()
+        from app.utils import local_now
+        now_t = local_now().time()
         ts, te = rule.time_start, rule.time_end
         in_window = (ts <= now_t <= te) if ts <= te else (now_t >= ts or now_t <= te)
         conditions.append(ConditionTrace(type="time", enabled=True, skipped=False,

@@ -49,6 +49,20 @@ Home Assistant :8123 (Fox inverter + immersions)
 5. Click "Refresh Prices" to fetch initial prices for the active tariff
 6. Automation starts immediately (every 5min optimization, every 1min immersion evaluation)
 
+## Password protection
+
+By default GridMind has no login, so anyone who can reach the ports can change settings or pause automation.
+To require a password, set the **API Key (password)** variable on the backend container (Unraid template, or
+`API_KEY` in `.env`) and restart it. Use a long random value, e.g. `openssl rand -hex 24`.
+
+- The web UI then shows a password screen once per browser (the password is remembered in that browser).
+- Scripts and other tools send it as `Authorization: Bearer <key>` (or `X-API-Key: <key>`).
+- `/health` stays open for container health checks. The `/docs` page lists the API but can't call it without the key.
+- To change the password, change the variable and restart; browsers are asked again.
+- Leave it empty to turn protection off. The backend logs a warning at startup when it is off.
+
+This is a single shared password intended for a home network. It is not a substitute for HTTPS if you expose GridMind to the internet.
+
 ## Switching tariff
 
 Settings → **Octopus Energy** → **Active tariff**: pick *Octopus Go* or *Octopus Agile*, then Save.

@@ -4,7 +4,8 @@ from datetime import datetime, time, timedelta
 from unittest.mock import MagicMock
 
 from app.core.rules_engine import RulesEngine, SystemState, ImmersionDecision
-from app.utils import utcnow
+from unittest.mock import patch
+from app.utils import local_now, utcnow
 
 engine = RulesEngine()
 DEVICE = MagicMock(name="Immersion 1")
@@ -45,7 +46,7 @@ def _make_temp_target(enabled=True, target_temp=55.0, current_temp=40.0,
     t.target_temp_c = target_temp
     t.heating_rate_c_per_hour = heating_rate
     t.buffer_minutes = buffer
-    now = datetime.now()
+    now = local_now()
     t.target_time = (now + timedelta(hours=target_time_offset_hours)).time()
     t.days_of_week = str(now.weekday())
     return t
@@ -134,3 +135,34 @@ def test_priority_ordering():
     r_high = _make_rule(priority=5, action="ON", solar_enabled=True, solar_op=">", solar_thresh=1.0)
     d = engine.evaluate(DEVICE, STATE, current_temp=40.0, smart_rules=[r_low, r_high])
     assert d.action is True  # high priority (5) runs first
+
+
+# ── Timezone: schedules follow UK local time, not the container's clock ─────────
+
+def test_local_now_follows_bst():
+    """In July, London is UTC+1 whatever TZ the container uses."""
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    with patch("app.utils.datetime") as dt:
+        dt.now.side_effect = lambda tz=None: datetime(2026, 7, 1, 12, 0, tzinfo=timezone.utc).astimezone(tz)
+        assert local_now() == datetime(2026, 7, 1, 13, 0)
+        dt.now.side_effect = lambda tz=None: datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc).astimezone(tz)
+        assert local_now() == datetime(2026, 1, 1, 12, 0)
+
+
+def test_time_window_uses_uk_local_time():
+    """06:30 UK time is inside a 06:00-07:00 window even if the container clock says 05:30."""
+    with patch("app.core.rules_engine.local_now", return_value=datetime(2026, 7, 1, 6, 30)):
+        assert engine._in_time_window(time(6, 0), time(7, 0)) is True
+        assert engine._in_time_window(time(7, 0), time(8, 0)) is False
+
+
+def test_temp_target_uses_uk_local_time():
+    """Target 07:00, needs 1h of heating: must start by ~06:00 UK time, not 06:00 UTC."""
+    target = _make_temp_target(target_temp=55.0, heating_rate=5.0, buffer=0)
+    target.target_time = time(7, 0)
+    target.days_of_week = "2"  # Wednesday
+    with patch("app.core.rules_engine.local_now", return_value=datetime(2026, 7, 1, 5, 0)):  # Wed 05:00 UK
+        assert engine._temp_target_requires_heating(target, 50.0) is False  # 2h away, needs 1h
+    with patch("app.core.rules_engine.local_now", return_value=datetime(2026, 7, 1, 6, 15)):
+        assert engine._temp_target_requires_heating(target, 50.0) is True   # 45min away, needs 1h

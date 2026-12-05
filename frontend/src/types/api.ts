@@ -122,6 +122,8 @@ export interface SettingOut {
   category: string
   description: string | null
   updated_at: string | null
+  /** Credential: the API returns a mask instead of the value; type a new one to replace it. */
+  is_secret: boolean
 }
 
 export interface ConnectionTestResult {

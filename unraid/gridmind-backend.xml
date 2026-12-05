@@ -30,6 +30,9 @@
   <Config Name="DB User" Target="DB_USER" Default="gridmind" Mode="" Description="Database username." Type="Variable" Display="always" Required="true" Mask="false">gridmind</Config>
   <Config Name="DB Password" Target="DB_PASSWORD" Default="" Mode="" Description="Database password. Must match the password used when creating the MariaDB user." Type="Variable" Display="always" Required="true" Mask="true"></Config>
 
+  <!-- Password protection -->
+  <Config Name="API Key (password)" Target="API_KEY" Default="" Mode="" Description="Shared password for the GridMind web UI and API. Leave empty for no password (anyone on your network can control GridMind). Use a long random value, e.g. generated with: openssl rand -hex 24" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+
   <!-- Log level -->
   <Config Name="Log Level" Target="LOG_LEVEL" Default="INFO" Mode="" Description="Logging verbosity: DEBUG, INFO, WARNING, or ERROR." Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
 </Container>

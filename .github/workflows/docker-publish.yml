@@ -9,8 +9,15 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  test:
+    name: Tests
+    permissions:
+      contents: read
+    uses: ./.github/workflows/tests.yml
+
   build-and-push:
     name: Build & Push ${{ matrix.service }}
+    needs: test
     runs-on: ubuntu-latest
     permissions:
       contents: read

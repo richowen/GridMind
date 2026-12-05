@@ -1,10 +1,14 @@
 /** Base API client. All requests go through /api/v1 (proxied by nginx to backend:8009). */
 
+import { getApiKey, notifyUnauthorized } from './auth'
+
 const BASE = '/api/v1'
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const apiKey = getApiKey()
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
     ...(options?.headers as Record<string, string>),
   }
 
@@ -12,6 +16,8 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
     headers,
   })
+
+  if (res.status === 401) notifyUnauthorized()
 
   if (!res.ok) {
     const text = await res.text()

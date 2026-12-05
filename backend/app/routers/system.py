@@ -8,7 +8,10 @@ from sqlalchemy.orm import Session
 from app.core.settings_cache import invalidate_settings_cache
 from app.database import get_db
 from app.models.settings import SystemSetting
-from app.schemas.settings import SettingOut, SettingUpdate, SettingsBulkUpdate, SettingsGrouped, ConnectionTestResult
+from app.schemas.settings import (
+    SettingOut, SettingUpdate, SettingsBulkUpdate, SettingsGrouped, ConnectionTestResult,
+    is_unchanged_secret, mask_secret,
+)
 
 router = APIRouter(tags=["system"])
 
@@ -22,22 +25,33 @@ def get_all_settings(db: Session = Depends(get_db)):
     for row in rows:
         category = row.category
         if hasattr(grouped, category):
-            getattr(grouped, category).append(row)
+            getattr(grouped, category).append(SettingOut.model_validate(row))
     return grouped
 
 
 @router.put("/settings")
 def update_settings_bulk(body: SettingsBulkUpdate, db: Session = Depends(get_db)):
-    """Update multiple settings at once."""
+    """Update multiple settings at once. A masked secret means "unchanged"."""
     for key, value in body.settings.items():
         setting = db.query(SystemSetting).filter(SystemSetting.key == key).first()
         if setting:
+            if is_unchanged_secret(key, value):
+                continue
             setting.value = value
         else:
             raise HTTPException(status_code=404, detail=f"Setting '{key}' not found")
     db.commit()
     invalidate_settings_cache()
     return {"updated": len(body.settings)}
+
+
+# NOTE: static paths such as /settings/export must be declared BEFORE /settings/{key},
+# otherwise FastAPI matches "export" as a key and returns 404.
+@router.get("/settings/export")
+def export_settings(db: Session = Depends(get_db)):
+    """Export all settings as JSON. Secrets are masked, never exported."""
+    rows = db.query(SystemSetting).all()
+    return {row.key: mask_secret(row.key, row.value) for row in rows}
 
 
 @router.get("/settings/{key}", response_model=SettingOut)
@@ -53,7 +67,8 @@ def update_setting(key: str, body: SettingUpdate, db: Session = Depends(get_db))
     setting = db.query(SystemSetting).filter(SystemSetting.key == key).first()
     if not setting:
         raise HTTPException(status_code=404, detail=f"Setting '{key}' not found")
-    setting.value = body.value
+    if not is_unchanged_secret(key, body.value):
+        setting.value = body.value
     db.commit()
     db.refresh(setting)
     invalidate_settings_cache()
@@ -95,20 +110,13 @@ async def test_discord_webhook():
 
 # ── Export / Import ───────────────────────────────────────────────────────────
 
-@router.get("/settings/export")
-def export_settings(db: Session = Depends(get_db)):
-    """Export all settings as JSON."""
-    rows = db.query(SystemSetting).all()
-    return {row.key: row.value for row in rows}
-
-
 @router.post("/settings/import")
 def import_settings(settings: Dict[str, str], db: Session = Depends(get_db)):
-    """Import settings from a JSON dict."""
+    """Import settings from a JSON dict. Masked secrets (as exported) are left unchanged."""
     updated = 0
     for key, value in settings.items():
         setting = db.query(SystemSetting).filter(SystemSetting.key == key).first()
-        if setting:
+        if setting and not is_unchanged_secret(key, value):
             setting.value = value
             updated += 1
     db.commit()

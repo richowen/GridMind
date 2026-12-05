@@ -4,9 +4,10 @@ Starts APScheduler on startup, mounts all routers, exposes WebSocket endpoint.""
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, WebSocket
+from fastapi import Depends, FastAPI, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.auth import auth_enabled, require_api_key
 from app.config import settings
 from app.core.scheduler import scheduler
 from app.routers import optimization, immersion, overrides, history, system, dev
@@ -19,6 +20,10 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("GridMind starting up")
+    if auth_enabled():
+        logger.info("API authentication is ON (API_KEY set)")
+    else:
+        logger.warning("API authentication is OFF: anyone who can reach this port can control GridMind. Set API_KEY to enable it.")
     scheduler.start()
     yield
     logger.info("GridMind shutting down")
@@ -44,13 +49,16 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount routers
-app.include_router(optimization.router, prefix="/api/v1")
-app.include_router(immersion.router, prefix="/api/v1")
-app.include_router(overrides.router, prefix="/api/v1")
-app.include_router(history.router, prefix="/api/v1")
-app.include_router(system.router, prefix="/api/v1")
-app.include_router(dev.router, prefix="/api/v1")
+# Mount routers. Every /api/v1 route requires the API key when API_KEY is set.
+_protected = [Depends(require_api_key)]
+for _router in (optimization, immersion, overrides, history, system, dev):
+    app.include_router(_router.router, prefix="/api/v1", dependencies=_protected)
+
+
+@app.get("/api/v1/auth/check", dependencies=_protected, tags=["auth"])
+async def auth_check():
+    """Used by the web UI to validate the saved password. 200 = OK, 401 = wrong/missing."""
+    return {"ok": True, "auth_enabled": auth_enabled()}
 
 
 @app.get("/health")

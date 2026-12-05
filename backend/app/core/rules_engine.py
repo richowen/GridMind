@@ -7,7 +7,7 @@ from datetime import datetime, time
 from operator import eq, ge, gt, le, lt
 from typing import Optional
 
-from app.utils import utcnow
+from app.utils import local_now, utcnow
 from app.core.settings_cache import get_setting_bool
 
 logger = logging.getLogger(__name__)
@@ -113,8 +113,9 @@ class RulesEngine:
         if current_temp is None or current_temp >= target.target_temp_c:
             return False
 
-        # Use local time for day-of-week and time-of-day comparisons (these are user-facing schedules)
-        now = datetime.now()
+        # UK local time (Europe/London) for day-of-week and time-of-day comparisons;
+        # these are user-facing schedules and must not depend on the container's TZ.
+        now = local_now()
         today_weekday = now.weekday()
         target_days = [int(d) for d in target.days_of_week.split(",")]
         if today_weekday not in target_days:
@@ -145,7 +146,7 @@ class RulesEngine:
 
     def _in_time_window(self, start: time, end: time) -> bool:
         # Use local time for time-window comparisons (user-facing schedules)
-        now = datetime.now().time()
+        now = local_now().time()
         if start <= end:
             return start <= now <= end
         return now >= start or now <= end  # Crosses midnight

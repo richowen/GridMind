@@ -1,4 +1,4 @@
-"""Minimal pydantic settings — only DB creds, log level, and CORS origins from .env.
+"""Minimal pydantic settings — only DB creds, log level, CORS origins and the optional API key from .env.
 All runtime settings are stored in the system_settings DB table."""
 
 from pydantic_settings import BaseSettings
@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     # Set to "*" for development (default). In production, set to the frontend URL.
     # Example: CORS_ORIGINS=http://192.168.1.76:3009
     cors_origins: str = "*"
+    # Shared password for the API and WebSocket. Empty (default) = no authentication.
+    # Set a long random value in production, e.g. `openssl rand -hex 24`.
+    api_key: str = ""
 
     @property
     def database_url(self) -> str:
