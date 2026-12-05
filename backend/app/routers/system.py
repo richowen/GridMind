@@ -40,6 +40,15 @@ def update_settings_bulk(body: SettingsBulkUpdate, db: Session = Depends(get_db)
     return {"updated": len(body.settings)}
 
 
+# NOTE: static paths such as /settings/export must be declared BEFORE /settings/{key},
+# otherwise FastAPI matches "export" as a key and returns 404.
+@router.get("/settings/export")
+def export_settings(db: Session = Depends(get_db)):
+    """Export all settings as JSON."""
+    rows = db.query(SystemSetting).all()
+    return {row.key: row.value for row in rows}
+
+
 @router.get("/settings/{key}", response_model=SettingOut)
 def get_setting(key: str, db: Session = Depends(get_db)):
     setting = db.query(SystemSetting).filter(SystemSetting.key == key).first()
@@ -94,13 +103,6 @@ async def test_discord_webhook():
 
 
 # ── Export / Import ───────────────────────────────────────────────────────────
-
-@router.get("/settings/export")
-def export_settings(db: Session = Depends(get_db)):
-    """Export all settings as JSON."""
-    rows = db.query(SystemSetting).all()
-    return {row.key: row.value for row in rows}
-
 
 @router.post("/settings/import")
 def import_settings(settings: Dict[str, str], db: Session = Depends(get_db)):
