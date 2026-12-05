@@ -110,6 +110,12 @@ class HomeAssistantClient:
         entity_id = settings.get("ha_entity_battery_voltage", "sensor.foxinverter_invbatvolt")
         return await self.get_state_float(entity_id)
 
+    async def get_load_energy_today(self) -> Optional[float]:
+        """Return the inverter's house load energy so far today in kWh (resets at midnight)."""
+        settings = get_settings()
+        entity_id = settings.get("ha_entity_load_energy_today", "sensor.foxinverter_load_energy_today")
+        return await self.get_state_float(entity_id)
+
     async def get_temperature(self, entity_id: str) -> Optional[float]:
         return await self.get_state_float(entity_id)
 

@@ -1,0 +1,74 @@
+"""optimization_loop must not act on the inverter when the SOC reading is missing."""
+from contextlib import ExitStack
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+
+async def _run_loop(soc, mode="Self Use"):
+    """Run one optimization cycle with HA mocked; return (SessionLocal mock, apply_battery mock)."""
+    from app.core import scheduler
+    from app.core.action_executor import action_executor
+    from app.services.home_assistant import ha_client
+
+    readings = {
+        "get_battery_soc": soc, "get_solar_power": 0.0, "get_solar_forecast_today": None,
+        "get_solar_forecast_1hr": None, "get_battery_mode": mode,
+        "get_charge_rate_amps": 40.0, "get_battery_voltage": 390.0,
+    }
+    with ExitStack() as stack:
+        for name, value in readings.items():
+            stack.enter_context(patch.object(ha_client, name, AsyncMock(return_value=value)))
+        session_local = stack.enter_context(patch("app.database.SessionLocal", MagicMock()))
+        apply_battery = stack.enter_context(patch.object(action_executor, "apply_battery", AsyncMock()))
+        await scheduler.optimization_loop()
+    return session_local, apply_battery
+
+
+@pytest.mark.asyncio
+async def test_optimization_loop_skips_cycle_when_soc_unavailable():
+    session_local, apply_battery = await _run_loop(soc=None)
+    session_local.assert_not_called()
+    apply_battery.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_optimization_loop_runs_when_soc_available():
+    """Control: with a real SOC reading the cycle proceeds to the DB."""
+    session_local, _ = await _run_loop(soc=0.0)
+    session_local.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_optimization_loop_passes_current_inverter_mode():
+    """The hold rule needs to know what mode the inverter is in right now."""
+    from app.core.optimizer import OptimizationOutput
+    captured = {}
+
+    async def fake_run(inp):
+        captured["inp"] = inp
+        return OptimizationOutput("Self Use", 25, "test", "optimal", 0.0, 0.0)
+
+    with patch("app.core.optimizer.run_optimization", fake_run):
+        await _run_loop(soc=50.0, mode="Force Charge")
+    assert captured["inp"].current_mode == "Force Charge"
+
+
+@pytest.mark.asyncio
+async def test_optimization_loop_uses_load_profile_and_records_counter():
+    from app.core.optimizer import OptimizationOutput
+    from app.services.home_assistant import ha_client
+    captured = {}
+
+    async def fake_run(inp):
+        captured["inp"] = inp
+        return OptimizationOutput("Self Use", 25, "test", "optimal", 0.0, 0.0)
+
+    with patch("app.core.optimizer.run_optimization", fake_run), \
+         patch("app.core.load_profile.load_profile_from_db", MagicMock(return_value=[1.5] * 4)), \
+         patch.object(ha_client, "get_load_energy_today", AsyncMock(return_value=12.3)):
+        session_local, _ = await _run_loop(soc=50.0)
+    assert captured["inp"].load_profile == [1.5] * 4
+    added = [c.args[0] for c in session_local.return_value.add.call_args_list]
+    states = [a for a in added if type(a).__name__ == "SystemState"]
+    assert states and states[0].load_energy_today_kwh == 12.3

@@ -54,7 +54,13 @@ class SimRequest(BaseModel):
     grid_export_limit_kw: float = 5.0
     export_price_pence: float = 15.0
     assumed_load_kw: float = 2.0
+    # Expected load (kW) per price slot, as learned from history; assumed_load_kw fills gaps
+    load_profile: Optional[List[float]] = None
+    battery_wear_cost_pence: float = 2.0
+    calibration_due: bool = False
+    current_mode: Optional[str] = None
     force_charge_threshold_kw: float = 0.5
+    force_charge_entry_kw: float = 1.5
     force_discharge_threshold_kw: float = 0.5
     force_discharge_export_min_kw: float = 0.05
     optimization_horizon_hours: int = 24
