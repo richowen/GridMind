@@ -8,7 +8,7 @@ Status: **Mostly resolved** — re-checked against the code on 2026-12-05 (see t
 
 ## Current status (re-checked 2026-12-05)
 
-**21 of 24 fixed, 1 partly fixed, 2 open.**
+**22 of 24 fixed, 2 open.**
 
 | # | Status | Note |
 |---|--------|------|
@@ -28,7 +28,7 @@ Status: **Mostly resolved** — re-checked against the code on 2026-12-05 (see t
 | 14 | ✅ Fixed | `optimization_loop` uses one session for its body (but see 13). |
 | 15 | ✅ Fixed | One shared `DAY_NAMES` in `domain.ts`, used by the target form; no duplicate copy. |
 | 16 | ✅ Fixed | `classifyPrice()` removed; the UI uses the backend's `classification`. |
-| 17 | 🟡 Partly | CORS origins are configurable (`CORS_ORIGINS`) but still default to `*`, and the Unraid template doesn't set it. Less risky now that the API uses a Bearer key rather than cookies (see README "Password protection"). |
+| 17 | ✅ Fixed | The Unraid template now sets `CORS_ORIGINS=http://192.168.1.76:3009`. (The code default is still `*` for development; existing installs need to add the variable or re-apply the template.) |
 | 18 | ✅ Fixed | Initial WebSocket state is complete; `live_charge_rate_kw` is intentionally null until the next broadcast. |
 | 19 | ✅ Fixed | Unused `system_states` columns dropped (migration 008). |
 | 20 | ✅ Fixed | |
