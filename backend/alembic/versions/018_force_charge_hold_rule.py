@@ -1,14 +1,14 @@
-"""017 — Force Charge hold rule: separate start threshold.
+"""018 — Force Charge hold rule: separate start threshold.
 
-Revision ID: 017
-Revises: 016
+Revision ID: 018
+Revises: 017
 Create Date: 2026-12-05
 """
 
 from alembic import op
 
-revision = "017"
-down_revision = "016"
+revision = "018"
+down_revision = "017"
 branch_labels = None
 depends_on = None
 

@@ -1,14 +1,14 @@
-"""015 — Add battery wear cost setting for the optimizer.
+"""016 — Add battery wear cost setting for the optimizer.
 
-Revision ID: 015
-Revises: 014
+Revision ID: 016
+Revises: 015
 Create Date: 2026-12-05
 """
 
 from alembic import op
 
-revision = "015"
-down_revision = "014"
+revision = "016"
+down_revision = "015"
 branch_labels = None
 depends_on = None
 
