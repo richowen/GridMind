@@ -51,6 +51,9 @@ class OptimizationInput:
     # Active/upcoming Axle VPP export event window (start_utc, end_utc), naive UTC
     # datetimes matching the price periods. None if no event is scheduled.
     vpp_event: Optional[Tuple[datetime, datetime]] = field(default=None)
+    # True when the fortnightly full-charge SOC calibration is due (see
+    # scheduler.is_calibration_due): the plan must reach max_soc somewhere.
+    calibration_due: bool = field(default=False)
 
 
 @dataclass
@@ -83,6 +86,61 @@ def soc_floor_kwh(t: int, initial_soc_kwh: float, min_soc_kwh: float) -> float:
         return min_soc_kwh
     progress = min(t / SOC_FLOOR_RAMP_PERIODS, 1.0)
     return initial_soc_kwh + (min_soc_kwh - initial_soc_kwh) * progress
+
+
+# Tie-break (pence per kWh per period of delay) nudging charging earlier when
+# prices are equal, e.g. inside Go's flat off-peak window. The LP ignores the
+# BMS taper near full, so a charge left to the last slots could miss the window.
+# Small enough never to outweigh a real 0.01p price difference over 48 periods.
+CHARGE_EARLY_TIEBREAK_PENCE = 1e-4
+
+# Highest SOC % the BMS reports in practice (it shows 99 while topping out,
+# never 100). Reaching it means the calibration charge is in its final taper.
+CALIBRATION_FULL_SOC = 99.0
+
+# Charging power (kW) in period 0 that counts as "keep charging" while a
+# calibration is due — below the normal Force Charge threshold so the charge
+# runs on through the BMS taper at the top.
+CALIBRATION_CHARGE_EPSILON_KW = 0.05
+
+
+def add_calibration_target(
+    prob, soc_vars, soc_pct: float, capacity_kwh: float, max_soc: float,
+    period0_max_charge_kw: float, max_charge_kw: float, efficiency: float,
+) -> bool:
+    """Add the calibration full-charge constraint; return True if added.
+
+    Skipped when the user capped max_soc below full, or when max_soc can't be
+    reached within the horizon — it must never make the LP infeasible.
+    """
+    if max_soc < 0.99:
+        return False
+    initial_kwh = soc_pct / 100.0 * capacity_kwh
+    target_kwh = max_soc * capacity_kwh
+    period0_reachable = initial_kwh + period0_max_charge_kw * efficiency * 0.5
+    if soc_pct >= CALIBRATION_FULL_SOC and period0_reachable >= target_kwh:
+        # Already topping out: finish the BMS taper now, don't defer it.
+        prob += soc_vars[0] >= target_kwh
+        return True
+    reachable = period0_reachable + max_charge_kw * efficiency * 0.5 * (len(soc_vars) - 1)
+    if reachable >= target_kwh:
+        add_full_charge_target(prob, soc_vars, target_kwh)
+        return True
+    return False
+
+
+def add_full_charge_target(prob, soc_vars, target_kwh: float) -> None:
+    """Require stored energy to reach target_kwh in at least one period.
+
+    One binary per period lets the solver pick the cheapest time to top out
+    (e.g. inside the Go off-peak window) rather than a fixed deadline.
+    """
+    import pulp
+
+    reached = [pulp.LpVariable(f"reached_full_{t}", cat="Binary") for t in range(len(soc_vars))]
+    prob += pulp.lpSum(reached) >= 1
+    for t, soc_t in enumerate(soc_vars):
+        prob += soc_t >= target_kwh * reached[t]
 
 
 class BatteryOptimizer:
@@ -266,6 +324,7 @@ class BatteryOptimizer:
             grid_import[t] * period_prices[t] * 0.5   # Import cost (0.5 hr periods)
             - grid_export[t] * (periods[t].export_price_pence if periods[t].export_price_pence is not None else export_price_pence) * 0.5  # Export revenue (fixed SEG rate or VPP premium)
             + discharge[t] * wear_cost_pence * 0.5    # Battery wear
+            + charge[t] * CHARGE_EARLY_TIEBREAK_PENCE * t  # Prefer charging earlier on ties
             for t in range(num_periods)
         ])
 
@@ -309,6 +368,14 @@ class BatteryOptimizer:
                     - discharge[t] * inv_eff * 0.5
                 )
 
+        # Fortnightly SOC calibration: reach max_soc once in the horizon. Skipped
+        # when the user capped max_soc below full, or when the horizon is too
+        # short to get there (never let it make the LP infeasible).
+        calibration_active = inp.calibration_due and add_calibration_target(
+            prob, soc, inp.battery_soc, battery_capacity, max_soc,
+            period0_max_charge_kw, max_charge_kw, efficiency,
+        )
+
         # Hard SOC floor constraint ahead of a VPP export event (see calculation above).
         if vpp_precharge_target_idx is not None and vpp_precharge_required_soc is not None:
             prob += soc[vpp_precharge_target_idx] >= vpp_precharge_required_soc
@@ -336,7 +403,13 @@ class BatteryOptimizer:
         vpp_precharge_active = (
             vpp_precharge_target_idx is not None and vpp_precharge_target_idx >= 0
         )
-        if charge_0 >= force_charge_threshold_kw:
+        if calibration_active and charge_0 >= CALIBRATION_CHARGE_EPSILON_KW:
+            mode = "Force Charge"
+            reason = (
+                f"LP optimal: charging {charge_0:.2f} kW at {period_prices[0]:.1f}p "
+                f"— fortnightly full charge for SOC calibration"
+            )
+        elif charge_0 >= force_charge_threshold_kw:
             mode = "Force Charge"
             if vpp_precharge_active:
                 reason = (

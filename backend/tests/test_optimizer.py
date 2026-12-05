@@ -186,3 +186,43 @@ def test_wear_cost_still_exports_into_vpp_event(mock_settings):
     prices[0].export_price_pence = 100.0
     r = _run(soc=80.0, solar=0.0, prices=prices)
     assert r.recommended_mode == "Force Discharge"
+
+
+# ── Fortnightly SOC calibration (full charge) ──────────────────────────────
+
+def test_calibration_due_forces_full_charge_in_cheapest_slot(mock_settings):
+    """Flat-ish 20p day: normally no reason to charge. When calibration is due
+    the battery must reach max_soc, and the cheapest slot (period 0) is used."""
+    prices = make_varying_prices([19.0] + [20.0]*47)
+    normal = _run(soc=50.0, solar=0.0, prices=prices)
+    due = _run(soc=50.0, solar=0.0, prices=prices, calibration_due=True)
+    assert normal.recommended_mode != "Force Charge"
+    assert due.recommended_mode == "Force Charge"
+    assert "calibration" in due.decision_reason.lower()
+
+
+def test_calibration_keeps_charging_through_bms_taper(mock_settings):
+    """At 99% the remaining top-up is tiny (< force_charge_threshold_kw) but the
+    calibration needs the charge to run until the BMS tapers to zero."""
+    r = _run(soc=99.0, solar=0.0, prices=make_prices(48, 20.0), calibration_due=True)
+    assert r.recommended_mode == "Force Charge"
+
+
+def test_calibration_skipped_when_max_soc_below_full(mock_settings):
+    """Respect a user-lowered max_soc: no calibration target is added."""
+    import app.core.settings_cache as sc
+    sc._cache["battery_max_soc"] = "90"
+    prices = make_varying_prices([19.0] + [20.0]*47)
+    r = _run(soc=50.0, solar=0.0, prices=prices, calibration_due=True)
+    assert r.recommended_mode != "Force Charge"
+
+
+def test_flat_cheap_window_charges_from_the_start(mock_settings):
+    """Go off-peak is one flat price for 5 h. The LP is indifferent *when* in
+    that window to charge, but the real BMS tapers near full, so leaving the
+    charge to the last slots risks missing the window. Charge from the start."""
+    import app.core.settings_cache as sc
+    sc._cache.update(battery_capacity_kwh="20.5", battery_wear_cost_pence="2")
+    prices = make_varying_prices([9.4]*9 + [33.33]*39)
+    assert _run(soc=40.0, solar=0.0, prices=prices).recommended_mode == "Force Charge"
+    assert _run(soc=40.0, solar=0.0, prices=prices, calibration_due=True).recommended_mode == "Force Charge"

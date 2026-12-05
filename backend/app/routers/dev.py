@@ -11,7 +11,10 @@ from fastapi import APIRouter
 import pulp
 
 import app.core.settings_cache as _sc
-from app.core.optimizer import PricePeriod, soc_floor_kwh
+from app.core.optimizer import (
+    CALIBRATION_CHARGE_EPSILON_KW, CHARGE_EARLY_TIEBREAK_PENCE, PricePeriod,
+    add_calibration_target, soc_floor_kwh,
+)
 from app.core.rules_engine import RulesEngine, SystemState as RulesState
 from app.schemas.dev import (
     SimRequest, SimResponse, SimPeriodResult, SimImmersionResult,
@@ -118,7 +121,8 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
     chg_on = [pulp.LpVariable(f"chg_on_{t}", cat="Binary") for t in range(n)]
 
     prob += pulp.lpSum(
-        gi[t]*pvals[t]*0.5 - ge[t]*export_p*0.5 + di[t]*wear*0.5 for t in range(n)
+        gi[t]*pvals[t]*0.5 - ge[t]*export_p*0.5 + di[t]*wear*0.5
+        + ch[t]*CHARGE_EARLY_TIEBREAK_PENCE*t for t in range(n)
     )
 
     inv_eff = 1.0 / eff
@@ -131,6 +135,11 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
         prob += di[t] <= max_d * (1 - chg_on[t])
         prev = init_soc if t == 0 else soc[t-1]
         prob += soc[t] == prev + ch[t]*eff*0.5 - di[t]*inv_eff*0.5
+
+    # Fortnightly SOC calibration (mirrors BatteryOptimizer)
+    calibration_active = req.calibration_due and add_calibration_target(
+        prob, soc, req.battery_soc, cap, max_soc, max_c0, max_c, eff,
+    )
 
     prob.solve(pulp.PULP_CBC_CMD(msg=0))
     status = pulp.LpStatus[prob.status]
@@ -159,7 +168,10 @@ def _run_sim_lp(req: SimRequest, prices: List[PricePeriod]):
     e0 = pulp.value(ge[0]) or 0.0
     obj = pulp.value(prob.objective)
 
-    if c0 >= fc_thresh:
+    if calibration_active and c0 >= CALIBRATION_CHARGE_EPSILON_KW:
+        mode = "Force Charge"
+        reason = f"LP: charging {c0:.2f}kW at {pvals[0]:.1f}p — SOC calibration"
+    elif c0 >= fc_thresh:
         mode = "Force Charge"
         reason = f"LP: charging {c0:.2f}kW at {pvals[0]:.1f}p (thresh {fc_thresh}kW)"
     elif d0 >= fd_thresh and e0 > fd_exp_min:

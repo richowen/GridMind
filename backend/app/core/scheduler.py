@@ -86,6 +86,32 @@ def _build_solar_forecast_profile(
     return result
 
 
+# Keep calibrating for this long after SOC first reads full, so the charge runs
+# on until the BMS taper finishes (charge power → 0; observed ~5-10 min).
+CALIBRATION_HOLD_MINUTES = 30
+
+
+def is_calibration_due(db, now: datetime, interval_days: int) -> bool:
+    """True if no full-SOC reading in the last interval_days (ignoring the last
+    CALIBRATION_HOLD_MINUTES). Fox recommends a full charge about every two
+    weeks so the BMS can re-align its SOC reference. interval_days <= 0 disables."""
+    if interval_days <= 0:
+        return False
+    from app.core.optimizer import CALIBRATION_FULL_SOC
+    from app.models.optimization import SystemState
+
+    last_full = (
+        db.query(SystemState.id)
+        .filter(
+            SystemState.battery_soc >= CALIBRATION_FULL_SOC,
+            SystemState.timestamp >= now - timedelta(days=interval_days),
+            SystemState.timestamp <= now - timedelta(minutes=CALIBRATION_HOLD_MINUTES),
+        )
+        .first()
+    )
+    return last_full is None
+
+
 def _build_scheduler() -> AsyncIOScheduler:
     """Build the APScheduler instance with intervals read from DB settings.
 
@@ -222,6 +248,9 @@ async def optimization_loop():
                 live_charge_rate_kw=live_charge_rate,
                 live_battery_voltage_v=live_battery_voltage,
                 vpp_event=vpp_event,
+                calibration_due=is_calibration_due(
+                    db, now, get_setting_int("battery_calibration_interval_days", 14)
+                ),
             )
 
             result = await run_optimization(inp)

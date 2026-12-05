@@ -55,6 +55,7 @@ class SimRequest(BaseModel):
     export_price_pence: float = 15.0
     assumed_load_kw: float = 2.0
     battery_wear_cost_pence: float = 2.0
+    calibration_due: bool = False
     force_charge_threshold_kw: float = 0.5
     force_discharge_threshold_kw: float = 0.5
     force_discharge_export_min_kw: float = 0.05
