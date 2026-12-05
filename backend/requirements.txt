@@ -29,3 +29,4 @@ influxdb-client==1.46.0
 # Utilities
 python-dotenv==1.0.1
 pytz==2024.2
+tzdata==2024.2  # zoneinfo database for Europe/London (slim images may lack system tzdata)
