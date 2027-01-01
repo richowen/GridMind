@@ -39,6 +39,8 @@ MAX_PLANNED_HOURS = 24
 NEARBY_FAULT_HOURS = 3
 # The list is rewritten every few minutes; older than this means it has stopped updating.
 POWER_CUTS_STALE_HOURS = 6
+# National Grid's site often takes 20-30 seconds to start answering, and sometimes never does.
+DOWNLOAD_TIMEOUT = httpx.Timeout(90, connect=10)
 
 
 @dataclass(frozen=True)
@@ -152,10 +154,16 @@ def parse_power_cuts(text: str, now: datetime, postcode: str) -> List[RiskWindow
 
 
 async def _download(url: str) -> httpx.Response:
-    async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
-        response = await client.get(url, headers={"User-Agent": "GridMind"})
-        response.raise_for_status()
-        return response
+    """Fetch a feed, trying once more if the connection fails or the site is slow to answer."""
+    async with httpx.AsyncClient(timeout=DOWNLOAD_TIMEOUT, follow_redirects=True) as client:
+        for last_try in (False, True):
+            try:
+                response = await client.get(url, headers={"User-Agent": "GridMind"})
+                response.raise_for_status()
+                return response
+            except httpx.TransportError:
+                if last_try:
+                    raise
 
 
 async def fetch_met_office(now: datetime, region: str, area: str, min_level: str, hazards: Iterable[str]) -> List[RiskWindow]:

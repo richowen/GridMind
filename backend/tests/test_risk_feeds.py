@@ -1,8 +1,10 @@
 """Met Office and National Grid feed parsing. Samples copy the feeds' real layout (1 January 2027)."""
 from datetime import datetime
 
+import httpx
 import pytest
 
+from app.services import risk_feeds
 from app.services.risk_feeds import parse_met_office, parse_power_cuts
 
 NOW = datetime(2027, 1, 1, 12, 0)
@@ -106,3 +108,33 @@ def test_out_of_date_or_changed_list_is_an_error():
         cuts(fault("AB1 2ZZ").replace(FRESH, "2026-12-26T23:36:00"))
     with pytest.raises(ValueError, match="changed"):
         parse_power_cuts("a,b\n1,2", NOW, "AB1 2CD")
+
+
+# ── Downloading ───────────────────────────────────────────────────────────────
+
+def serve(monkeypatch, *replies):
+    """Answer each request with the next reply: a response, or an error to raise."""
+    replies, client = list(replies), httpx.AsyncClient
+
+    def handle(request):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(risk_feeds.httpx, "AsyncClient",
+                        lambda **kw: client(transport=httpx.MockTransport(handle), **kw))
+    return replies
+
+
+async def test_a_slow_answer_is_tried_once_more(monkeypatch):
+    left = serve(monkeypatch, httpx.ReadTimeout("slow"), httpx.Response(200, text="ok"))
+    assert (await risk_feeds._download("https://example.com/feed")).text == "ok"
+    assert left == []
+
+
+async def test_two_slow_answers_are_a_failure(monkeypatch):
+    left = serve(monkeypatch, httpx.ReadTimeout("slow"), httpx.ReadTimeout("slow"), httpx.Response(200))
+    with pytest.raises(httpx.ReadTimeout):
+        await risk_feeds._download("https://example.com/feed")
+    assert len(left) == 1
