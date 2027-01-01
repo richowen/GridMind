@@ -176,6 +176,21 @@ class HomeAssistantClient:
             logger.error(f"HA set_number({entity_id}, {value}) failed: {e}")
             return False
 
+    async def set_hvac_mode(self, entity_id: str, mode: str) -> bool:
+        """Set a climate entity's mode: 'off', or one such as 'heat' or 'cool'."""
+        try:
+            client = self._get_client()
+            resp = await client.post(
+                f"{self._base_url()}/api/services/climate/set_hvac_mode",
+                headers=self._headers(),
+                json={"entity_id": entity_id, "hvac_mode": mode},
+            )
+            resp.raise_for_status()
+            return True
+        except Exception as e:
+            logger.error(f"HA set_hvac_mode({entity_id}, {mode}) failed: {e}")
+            return False
+
     async def set_switch(self, entity_id: str, state: bool) -> bool:
         """Turn a switch on or off."""
         service = "turn_on" if state else "turn_off"

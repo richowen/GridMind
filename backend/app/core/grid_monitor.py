@@ -1,9 +1,12 @@
 """Notices a power cut from the inverter's own state, and sheds large loads during it.
 
 Immersions are handled by the rules engine (see its grid outage guard). This module
-turns off the other switches listed in outage_shed_entities, once per power cut, so
-anything switched back on by hand stays on. When the grid has been back for a few
-minutes it turns on again only what it turned off.
+keeps off the other switches and thermostats listed in outage_shed_entities. It checks
+them every minute, because schedules outside GridMind (Node-RED, Home Assistant) can turn
+them back on mid-cut. To use one during a cut, take it off the list.
+
+Nothing is turned back on afterwards. A schedule may have passed its "off" time during
+the cut, and would then leave the device running until its next run, days later.
 """
 
 import logging
@@ -14,8 +17,8 @@ from app.core.settings_cache import get_setting, get_setting_bool
 
 logger = logging.getLogger(__name__)
 
-# The grid must be back this long before loads return, in case it drops again.
-RESTORE_AFTER = timedelta(minutes=5)
+# The grid must be back this long before the power cut counts as over, in case it drops again.
+OVER_AFTER = timedelta(minutes=5)
 
 
 def grid_is_up(inverter_state: Optional[str]) -> Optional[bool]:
@@ -36,8 +39,7 @@ class GridMonitor:
     def __init__(self):
         self.outage_since: Optional[datetime] = None
         self._back_since: Optional[datetime] = None
-        self._to_shed: List[str] = []
-        self._shed: List[str] = []
+        self._turned_off: List[str] = []
 
     async def check(self, now: datetime, db) -> None:
         """Read the inverter's state and act on it. Called every minute."""
@@ -56,22 +58,15 @@ class GridMonitor:
             await self._shed_loads(db)
         elif up is True and self.outage_since is not None:
             self._back_since = self._back_since or now
-            if now - self._back_since >= RESTORE_AFTER:
-                await self._end(now, db)
+            if now - self._back_since >= OVER_AFTER:
+                await self._end()
 
     async def _start(self, now: datetime, db) -> None:
         from app.models.overrides import ManualOverride
         from app.services.discord import send_discord_alert
 
         self.outage_since = now
-        self._shed = []
-        self._to_shed = []
-        for entity in get_setting("outage_shed_entities", "").split(","):
-            entity = entity.strip()
-            if entity.startswith("switch."):
-                self._to_shed.append(entity)
-            elif entity:
-                logger.warning(f"outage_shed_entities: ignoring '{entity}', only switch entities are supported")
+        self._turned_off = []
         # A "keep on" set before the cut shouldn't keep a heater on through it. One set
         # during the cut is a deliberate choice, and wins.
         db.query(ManualOverride).filter(
@@ -84,28 +79,32 @@ class GridMonitor:
         from app.core.action_executor import action_executor
         from app.services.home_assistant import ha_client
 
-        for entity in list(self._to_shed):
-            state = await ha_client.get_switch_state(entity)
-            if state is None:
-                continue   # Unavailable: try again next minute
-            if state and not await action_executor.switch_load(entity, False, "Grid is down", db):
+        for entity in self._listed():
+            state = await ha_client.get_state(entity)
+            if state in (None, "unavailable", "unknown", "off"):
                 continue
-            self._to_shed.remove(entity)
-            if state:
-                self._shed.append(entity)
+            if await action_executor.turn_off_load(entity, state, db) and entity not in self._turned_off:
+                self._turned_off.append(entity)
 
-    async def _end(self, now: datetime, db) -> None:
-        from app.core.action_executor import action_executor
+    @staticmethod
+    def _listed() -> List[str]:
+        entities = [e.strip() for e in get_setting("outage_shed_entities", "").split(",") if e.strip()]
+        supported = [e for e in entities if e.startswith(("switch.", "climate."))]
+        if len(supported) < len(entities):
+            logger.warning("outage_shed_entities: only switch and climate entities are supported, ignoring "
+                           + ", ".join(e for e in entities if e not in supported))
+        return supported
+
+    async def _end(self) -> None:
         from app.services.discord import send_discord_alert
-        from app.services.home_assistant import ha_client
 
         minutes = int((self._back_since - self.outage_since).total_seconds() // 60)
-        for entity in self._shed:
-            if await ha_client.get_switch_state(entity) is False:
-                await action_executor.switch_load(entity, True, "Grid is back", db)
+        message = f"the grid is back after about {minutes} minutes."
+        if self._turned_off:
+            message += f" Turned off and not turned back on: {', '.join(self._turned_off)}."
         self.__init__()
-        logger.warning(f"Grid is back after about {minutes} minutes")
-        await send_discord_alert(f"GridMind: the grid is back after about {minutes} minutes.")
+        logger.warning(f"Grid monitor: {message}")
+        await send_discord_alert(f"GridMind: {message}")
 
 
 grid_monitor = GridMonitor()

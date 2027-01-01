@@ -125,11 +125,13 @@ class ActionExecutor:
                     "backup_reserve", reason, success, db=db)
         logger.info(f"Inverter on-grid minimum: {current:.0f}% → {wanted}% ({reason})")
 
-    async def switch_load(self, entity_id: str, state: bool, reason: str, db: Session) -> bool:
-        """Turn a load off for a power cut, or back on after it. Returns whether it worked."""
-        success = await ha_client.set_switch(entity_id, state)
-        _log_action("load_shed", entity_id, "off" if state else "on", "on" if state else "off",
-                    "grid_outage", reason, success, db=db)
+    async def turn_off_load(self, entity_id: str, old: str, db: Session) -> bool:
+        """Turn a switch or thermostat off for a power cut. Returns whether the command was accepted."""
+        if entity_id.startswith("climate."):
+            success = await ha_client.set_hvac_mode(entity_id, "off")
+        else:
+            success = await ha_client.set_switch(entity_id, False)
+        _log_action("load_shed", entity_id, old, "off", "grid_outage", "Grid is down", success, db=db)
         return success
 
     async def apply_immersion(self, device, decision: ImmersionDecision, db: Optional[Session] = None) -> None:

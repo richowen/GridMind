@@ -39,7 +39,7 @@ export default function BackupBanner({ backup }: { backup: BackupStatus }) {
           <span className="font-medium text-foreground">{title}</span>
         </div>
         {outage_since && (
-          <p className="text-muted-foreground">Immersions and your chosen switches are turned off to make the battery last.</p>
+          <p className="text-muted-foreground">Immersions and your chosen devices are turned off to make the battery last.</p>
         )}
         {risks.map(risk => (
           <p key={`${risk.source}-${risk.start}-${risk.title}`} className="text-muted-foreground">
