@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # Shared password for the API and WebSocket. Empty (default) = no authentication.
     # Set a long random value in production, e.g. `openssl rand -hex 24`.
     api_key: str = ""
+    # Optional second key that can only read (GET), e.g. for an AI agent or script.
+    # Only has an effect when api_key is also set; without it everything is open anyway.
+    api_key_readonly: str = ""
 
     @property
     def database_url(self) -> str:

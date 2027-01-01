@@ -4,6 +4,9 @@ Set the API_KEY environment variable to turn it on. Clients send the key as
 ``Authorization: Bearer <key>`` (or ``X-API-Key: <key>``); the WebSocket sends it
 as its first message, ``{"type": "auth", "key": "<key>"}``. With API_KEY unset
 (the default) everything stays open, exactly as before.
+
+API_KEY_READONLY adds an optional second key that may only make GET requests, so a
+script or AI agent can read GridMind's state without being able to change anything.
 """
 
 import hmac
@@ -31,6 +34,12 @@ def key_is_valid(candidate: Optional[str]) -> bool:
     return hmac.compare_digest(candidate.encode(), settings.api_key.encode())
 
 
+def readonly_key_is_valid(candidate: Optional[str]) -> bool:
+    if not candidate or not settings.api_key_readonly:
+        return False
+    return hmac.compare_digest(candidate.encode(), settings.api_key_readonly.encode())
+
+
 def _extract_key(request: Request) -> Optional[str]:
     header = request.headers.get("authorization", "")
     if header.lower().startswith("bearer "):
@@ -45,9 +54,15 @@ async def require_api_key(request: Request) -> None:
     # Let CORS preflight requests through; browsers send them without credentials.
     if request.method == "OPTIONS":
         return
-    if not key_is_valid(_extract_key(request)):
-        raise HTTPException(
-            status_code=401,
-            detail="Invalid or missing API key",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    key = _extract_key(request)
+    if key_is_valid(key):
+        return
+    if readonly_key_is_valid(key):
+        if request.method in ("GET", "HEAD"):
+            return
+        raise HTTPException(status_code=403, detail="This API key is read-only")
+    raise HTTPException(
+        status_code=401,
+        detail="Invalid or missing API key",
+        headers={"WWW-Authenticate": "Bearer"},
+    )

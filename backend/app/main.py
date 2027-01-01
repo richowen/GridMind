@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth import auth_enabled, require_api_key
 from app.config import settings
 from app.core.scheduler import scheduler
-from app.routers import optimization, immersion, overrides, history, system, dev
+from app.routers import optimization, immersion, overrides, history, system, dev, agent
 from app.websocket.manager import manager
 
 logging.basicConfig(level=settings.log_level)
@@ -24,6 +24,8 @@ async def lifespan(app: FastAPI):
         logger.info("API authentication is ON (API_KEY set)")
     else:
         logger.warning("API authentication is OFF: anyone who can reach this port can control GridMind. Set API_KEY to enable it.")
+        if settings.api_key_readonly:
+            logger.warning("API_KEY_READONLY has no effect while API_KEY is empty: the API is fully open.")
     scheduler.start()
     yield
     logger.info("GridMind shutting down")
@@ -51,7 +53,7 @@ app.add_middleware(
 
 # Mount routers. Every /api/v1 route requires the API key when API_KEY is set.
 _protected = [Depends(require_api_key)]
-for _router in (optimization, immersion, overrides, history, system, dev):
+for _router in (optimization, immersion, overrides, history, system, dev, agent):
     app.include_router(_router.router, prefix="/api/v1", dependencies=_protected)
 
 
