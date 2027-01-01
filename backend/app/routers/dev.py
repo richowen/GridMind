@@ -269,6 +269,8 @@ def snapshot(db=None):
             .limit(48)
             .all()
         )
+        from app.core.backup_reserve import current_target
+        reserve = current_target(now)
         settings = get_settings()
         soc = float(latest.current_soc) if latest and latest.current_soc is not None else 50.0
         solar = float(latest.current_solar_kw) if latest and latest.current_solar_kw is not None else 0.0
@@ -297,7 +299,8 @@ def snapshot(db=None):
         "battery_max_charge_kw": _f("battery_max_charge_kw", 10.5),
         "battery_max_discharge_kw": _f("battery_max_discharge_kw", 10.5),
         "battery_efficiency": _f("battery_efficiency", 0.95),
-        "battery_min_soc": _i("battery_min_soc", 10),
+        # Includes the backup reserve, so the simulator plans to the same floor.
+        "battery_min_soc": max(_i("battery_min_soc", 10), reserve.percent if reserve else 0),
         "battery_max_soc": _i("battery_max_soc", 100),
         "battery_voltage_v": _f("battery_voltage_v", 48.0),
         "grid_import_limit_kw": _f("grid_import_limit_kw", 15.0),

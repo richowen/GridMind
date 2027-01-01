@@ -64,6 +64,7 @@ class SettingsGrouped(BaseModel):
     influxdb: List[SettingOut] = []
     system: List[SettingOut] = []
     alerts: List[SettingOut] = []
+    backup: List[SettingOut] = []
 
 
 class ConnectionTestResult(BaseModel):

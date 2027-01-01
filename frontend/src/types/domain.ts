@@ -9,6 +9,26 @@ export interface VppEvent {
   end: string
 }
 
+export interface BackupRisk {
+  source: string
+  title: string
+  url: string
+  start: string
+  end: string
+}
+
+/** Null on LiveState when no backup feature is switched on. */
+export interface BackupStatus {
+  reserve_percent: number | null
+  aim_percent: number | null
+  aim_hours: number
+  cover_hours: number | null
+  is_raised: boolean
+  outage_since: string | null
+  risks: BackupRisk[]
+  feed_errors: Record<string, string>
+}
+
 export interface LiveState {
   battery_soc: number | null
   battery_mode: string | null
@@ -22,6 +42,7 @@ export interface LiveState {
   decision_reason: string | null
   live_charge_rate_kw: number | null
   vpp_event: VppEvent | null
+  backup: BackupStatus | null
   last_updated: string | null
 }
 

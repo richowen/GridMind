@@ -116,6 +116,7 @@ async def test_reads_solcast_half_hours_as_utc(monkeypatch):
         "sensor.solcast_pv_forecast_forecast_tomorrow": {"state": "unavailable", "attributes": {}},
     })
     assert await client.get_solar_forecast_periods() == {datetime(2026, 6, 21, 11): 4.2}
+    assert await client.get_solar_forecast_periods("pv_estimate10") == {datetime(2026, 6, 21, 11): 1.0}
 
 
 async def test_solcast_unavailable_gives_nothing(monkeypatch):

@@ -306,3 +306,38 @@ def test_unset_readonly_key_grants_nothing(client, monkeypatch):
 def test_agent_routes_are_get_only():
     methods = {m for r in main_app.routes if getattr(r, "path", "").startswith("/api/v1/agent") for m in r.methods}
     assert methods == {"GET"}
+
+
+# ── Power cut backup ──────────────────────────────────────────────────────────
+
+def test_backup_section_when_switched_off(client, db):
+    add_healthy_data(db)
+    backup = client.get("/api/v1/agent/state").json()["backup"]
+    assert backup["grid"] == "unknown" and backup["reserve_percent"] is None
+    assert backup["risks"] == [] and backup["risk_feeds"] == []
+
+
+def test_backup_section_reports_reserve_risk_and_usable_energy(client, db, ha, monkeypatch):
+    import app.core.settings_cache as sc
+    from app.core.backup_reserve import Cover, FeedStatus, risk_monitor
+    from app.services.risk_feeds import RiskWindow
+    add_healthy_data(db)
+    sc._cache["backup_reserve_enabled"] = "true"
+    monkeypatch.setattr("app.core.backup_reserve.latest_cover", Cover(4.5, 50))
+    ha.update({"get_battery_soc": 40.0, "number.foxinverter_min_soc_on_grid": 50.0, "number.foxinverter_min_soc": 10.0})
+
+    async def state(entity_id):
+        return "On Grid" if entity_id == "sensor.foxinverter_inverter_state" else None
+    monkeypatch.setattr(ha_client, "get_state", state)
+    now = utcnow()
+    storm = RiskWindow("met_office", "Amber warning of wind", now + timedelta(hours=2), now + timedelta(hours=9), "https://x.test")
+    monkeypatch.setattr(risk_monitor, "feeds", {
+        "met_office": FeedStatus([storm], now), "power_cut": FeedStatus([], None, "out of date")})
+    body = client.get("/api/v1/agent/state").json()
+    backup = body["backup"]
+    assert backup["grid"] == "up" and backup["reserve_percent"] == 50 and backup["is_raised"] is True
+    assert backup["cover_hours"] == 4.5 and backup["aim_percent"] == 50
+    assert backup["usable_kwh"] == 6.0   # (40% - 10%) of 20 kWh
+    assert backup["inverter_min_soc_on_grid_percent"]["value"] == 50
+    assert backup["risks"][0]["start"].endswith("Z")
+    assert {"reserve_not_met", "risk_feed_failed"} <= codes(body)

@@ -9,6 +9,7 @@ import Button from '@/components/ui/Button'
 
 const SECTION_LABELS: Record<string, string> = {
   battery: 'Battery Configuration',
+  backup: 'Power Cut Backup',
   ha: 'Home Assistant Connection',
   ha_entities: 'Battery Entity IDs',
   octopus: 'Octopus Energy',
@@ -21,6 +22,26 @@ const SECTION_LABELS: Record<string, string> = {
   alerts: 'Discord Alerts',
 }
 
+// Spelled as in the titles of the Met Office warnings feed, which the backend matches on.
+const MET_OFFICE_REGIONS = [
+  'Orkney & Shetland',
+  'Highlands & Eilean Siar',
+  'Grampian',
+  'Strathclyde',
+  'Central, Tayside & Fife',
+  'SW Scotland, Lothian Borders',
+  'Northern Ireland',
+  'Wales',
+  'North West England',
+  'North East England',
+  'Yorkshire & Humber',
+  'West Midlands',
+  'East Midlands',
+  'East of England',
+  'South West England',
+  'London & South East England',
+]
+
 // Settings rendered as a dropdown instead of a free-text input.
 const SELECT_OPTIONS: Record<string, { value: string; label: string }[]> = {
   solar_forecast_source: [
@@ -30,6 +51,15 @@ const SELECT_OPTIONS: Record<string, { value: string; label: string }[]> = {
   octopus_tariff_type: [
     { value: 'go', label: 'Octopus Go' },
     { value: 'agile', label: 'Octopus Agile' },
+  ],
+  risk_met_office_region: [
+    { value: '', label: 'Not set (no storm warnings)' },
+    ...MET_OFFICE_REGIONS.map(r => ({ value: r, label: r })),
+  ],
+  risk_met_office_min_level: [
+    { value: 'yellow', label: 'Yellow and above' },
+    { value: 'amber', label: 'Amber and above' },
+    { value: 'red', label: 'Red only' },
   ],
 }
 

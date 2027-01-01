@@ -117,8 +117,11 @@ class HomeAssistantClient:
         unit = (entity.get("attributes") or {}).get("unit_of_measurement")
         return value / 1000 if unit == "W" else value
 
-    async def get_solar_forecast_periods(self) -> Dict[datetime, float]:
+    async def get_solar_forecast_periods(self, estimate: str = "pv_estimate") -> Dict[datetime, float]:
         """Return Solcast's half-hourly forecast for today and tomorrow.
+
+        estimate picks the figure: pv_estimate is the expected one, pv_estimate10 a low one
+        that solar should beat nine times in ten.
 
         Maps the start of each half hour (naive UTC) to average solar power in kW. Reads
         the detailedForecast attribute of Solcast's daily sensors. A day that can't be
@@ -135,7 +138,7 @@ class HomeAssistantClient:
             try:
                 periods.update({
                     datetime.fromisoformat(p["period_start"]).astimezone(timezone.utc).replace(tzinfo=None):
-                        float(p["pv_estimate"])
+                        float(p[estimate])
                     for p in entity["attributes"]["detailedForecast"]
                 })
             except (KeyError, TypeError, ValueError) as e:
@@ -204,6 +207,36 @@ class HomeAssistantClient:
             return True
         except Exception as e:
             logger.error(f"HA set_discharge_current({amps}) failed: {e}")
+            return False
+
+    async def set_number(self, entity_id: str, value: float) -> bool:
+        """Set a number entity, such as the inverter's on-grid minimum battery level."""
+        try:
+            client = self._get_client()
+            resp = await client.post(
+                f"{self._base_url()}/api/services/number/set_value",
+                headers=self._headers(),
+                json={"entity_id": entity_id, "value": str(value)},
+            )
+            resp.raise_for_status()
+            return True
+        except Exception as e:
+            logger.error(f"HA set_number({entity_id}, {value}) failed: {e}")
+            return False
+
+    async def set_hvac_mode(self, entity_id: str, mode: str) -> bool:
+        """Set a climate entity's mode: 'off', or one such as 'heat' or 'cool'."""
+        try:
+            client = self._get_client()
+            resp = await client.post(
+                f"{self._base_url()}/api/services/climate/set_hvac_mode",
+                headers=self._headers(),
+                json={"entity_id": entity_id, "hvac_mode": mode},
+            )
+            resp.raise_for_status()
+            return True
+        except Exception as e:
+            logger.error(f"HA set_hvac_mode({entity_id}, {mode}) failed: {e}")
             return False
 
     async def set_switch(self, entity_id: str, state: bool) -> bool:
