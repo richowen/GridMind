@@ -5,7 +5,8 @@ Uses a persistent httpx.AsyncClient with connection pooling — recreated only w
 settings change — to avoid opening a new TCP connection on every HA call."""
 
 import logging
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Dict, Optional
 
 import httpx
 
@@ -51,8 +52,8 @@ class HomeAssistantClient:
         settings = get_settings()
         return settings["ha_url"].rstrip("/")
 
-    async def get_state(self, entity_id: str) -> Optional[str]:
-        """Return the state string for an entity, or None on error."""
+    async def get_entity(self, entity_id: str) -> Optional[dict]:
+        """Return an entity's full state object (state, attributes, ...), or None on error."""
         try:
             client = self._get_client()
             resp = await client.get(
@@ -60,10 +61,15 @@ class HomeAssistantClient:
                 headers=self._headers(),
             )
             resp.raise_for_status()
-            return resp.json().get("state")
+            return resp.json()
         except Exception as e:
-            logger.warning(f"HA get_state({entity_id}) failed: {e}")
+            logger.warning(f"HA get_entity({entity_id}) failed: {e}")
             return None
+
+    async def get_state(self, entity_id: str) -> Optional[str]:
+        """Return the state string for an entity, or None on error."""
+        entity = await self.get_entity(entity_id)
+        return entity.get("state") if entity else None
 
     async def get_state_float(self, entity_id: str) -> Optional[float]:
         """Return entity state as float, or None on error."""
@@ -95,7 +101,39 @@ class HomeAssistantClient:
         entity_id = settings.get("ha_entity_solar_forecast_1hr")
         if not entity_id:
             return None
-        return await self.get_state_float(entity_id)
+        entity = await self.get_entity(entity_id)
+        try:
+            value = float(entity["state"])
+        except (KeyError, TypeError, ValueError):
+            return None  # no entity, or "unavailable"/"unknown"
+        # Solcast reports this one in watts
+        unit = (entity.get("attributes") or {}).get("unit_of_measurement")
+        return value / 1000 if unit == "W" else value
+
+    async def get_solar_forecast_periods(self) -> Dict[datetime, float]:
+        """Return Solcast's half-hourly forecast for today and tomorrow.
+
+        Maps the start of each half hour (naive UTC) to average solar power in kW. Reads
+        the detailedForecast attribute of Solcast's daily sensors. A day that can't be
+        read is left out, so the result is empty if neither can.
+        """
+        settings = get_settings()
+        periods: Dict[datetime, float] = {}
+        for key, default in (
+            ("ha_entity_solcast_today", "sensor.solcast_pv_forecast_forecast_today"),
+            ("ha_entity_solcast_tomorrow", "sensor.solcast_pv_forecast_forecast_tomorrow"),
+        ):
+            entity_id = settings.get(key) or default
+            entity = await self.get_entity(entity_id)
+            try:
+                periods.update({
+                    datetime.fromisoformat(p["period_start"]).astimezone(timezone.utc).replace(tzinfo=None):
+                        float(p["pv_estimate"])
+                    for p in entity["attributes"]["detailedForecast"]
+                })
+            except (KeyError, TypeError, ValueError) as e:
+                logger.warning(f"No half-hourly solar forecast in {entity_id}: {e!r}")
+        return periods
 
     async def get_charge_rate_amps(self) -> Optional[float]:
         """Return the live BMS charge rate in amps from sensor.foxinverter_bms_charge_rate,
