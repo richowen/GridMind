@@ -108,6 +108,8 @@ def is_calibration_due(db, now: datetime, interval_days: int) -> bool:
 
 # Time for prices and storm warnings to arrive before the first plan after a restart.
 FIRST_PLAN_DELAY = timedelta(seconds=30)
+# Plan this many seconds past the minute, when the new half hour's price certainly applies.
+PLAN_SECOND = 5
 
 
 def _build_scheduler() -> AsyncIOScheduler:
@@ -137,7 +139,10 @@ def _build_scheduler() -> AsyncIOScheduler:
     sched = AsyncIOScheduler()
     sched.add_job(price_refresh, "interval", minutes=price_interval, id="price_refresh", **at_once)
     sched.add_job(risk_refresh, "interval", minutes=15, id="risk_refresh", **at_once)
-    sched.add_job(optimization_loop, "interval", minutes=opt_interval, id="optimization_loop",
+    # On the clock rather than counted from startup, so a cheap half hour is used from its
+    # start and a charge stops when it ends. Prices change every 30 minutes, so never slower.
+    sched.add_job(optimization_loop, "cron", minute=f"*/{min(max(opt_interval, 1), 30)}",
+                  second=PLAN_SECOND, timezone=timezone.utc, id="optimization_loop",
                   next_run_time=now + FIRST_PLAN_DELAY, misfire_grace_time=600)
     sched.add_job(immersion_evaluation, "interval", minutes=1, id="immersion_evaluation")
     return sched
