@@ -1,4 +1,4 @@
-"""Tests for the correction learned from Solcast's recent forecasts."""
+"""Tests for the correction learned from recent forecasts."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -76,6 +76,15 @@ def test_days_with_gaps_are_left_out(db, missing):
     assert solar_correction_from_db(db, NEW_YEAR) == pytest.approx(0.5, abs=0.01)
 
 
+def test_learns_from_the_forecasts_it_is_given(db):
+    """Open-Meteo's own past forecasts replace the stored Solcast ones. Days without one don't count."""
+    add_days(db, HISTORY_DAYS, forecast_kwh=5.0, actual_kwh=1.5)
+    forecasts = {NEW_YEAR.date() - timedelta(days=i): 2.0 for i in range(1, MIN_DAYS + 1)}
+    assert solar_correction_from_db(db, NEW_YEAR, forecasts) == pytest.approx(0.75, abs=0.01)
+    forecasts.popitem()
+    assert solar_correction_from_db(db, NEW_YEAR, forecasts) == 1.0
+
+
 def test_no_correction_without_enough_history(db):
     assert solar_correction_from_db(db, NEW_YEAR) == 1.0
     add_days(db, MIN_DAYS - 1, 5.0, 1.0)
@@ -103,7 +112,7 @@ def _prices(start, n):
                         price_pence=15.0) for i in range(n)]
 
 
-def test_plan_uses_the_correction_on_either_solcast_forecast():
+def test_plan_uses_the_correction_with_or_without_half_hours():
     prices = _prices(datetime(2027, 1, 2, 8), 16)
     noon = datetime(2027, 1, 2, 12)
     half_hours = _build_solar_forecast_profile(prices, 0.0, 9.0, {noon: 4.0}, correction=0.25)

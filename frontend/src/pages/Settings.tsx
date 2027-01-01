@@ -14,6 +14,7 @@ const SECTION_LABELS: Record<string, string> = {
   octopus: 'Octopus Energy',
   prices: 'Price Classification',
   optimization: 'Optimization',
+  solar: 'Solar Forecast',
   immersion: 'Immersion Control',
   influxdb: 'InfluxDB (optional)',
   system: 'System',
@@ -22,6 +23,10 @@ const SECTION_LABELS: Record<string, string> = {
 
 // Settings rendered as a dropdown instead of a free-text input.
 const SELECT_OPTIONS: Record<string, { value: string; label: string }[]> = {
+  solar_forecast_source: [
+    { value: 'open_meteo', label: 'Open-Meteo (is sent your location to about 10 km)' },
+    { value: 'solcast', label: 'Solcast, through Home Assistant' },
+  ],
   octopus_tariff_type: [
     { value: 'go', label: 'Octopus Go' },
     { value: 'agile', label: 'Octopus Agile' },

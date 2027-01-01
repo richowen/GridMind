@@ -13,7 +13,8 @@ export interface LiveState {
   battery_soc: number | null
   battery_mode: string | null
   solar_power_kw: number | null
-  solar_forecast_today_kwh: number | null
+  solar_forecast_today_kwh: number | null  // Still to come today, as GridMind plans with it
+  solar_forecast_source: 'open_meteo' | 'solcast' | null
   solar_forecast_next_hour_kw: number | null
   current_price_pence: number | null
   price_classification: PriceClassification | null
