@@ -28,6 +28,7 @@ async def _fetch_initial_state(db) -> Optional[dict]:
     """
     from app.core.scheduler import _build_vpp_event_payload
     from app.core.settings_cache import get_settings
+    from app.core.solar_forecast import get_plan_forecast
     from app.models.optimization import OptimizationResult, SystemState
     from app.models.prices import ElectricityPrice
     from app.services.axle import axle_client
@@ -61,12 +62,15 @@ async def _fetch_initial_state(db) -> Optional[dict]:
     # sees the banner and highlighted price slots immediately, rather than waiting
     # up to optimization_interval_minutes for the next broadcast to populate it.
     vpp_event = await axle_client.get_active_event()
+    solar_forecast = await get_plan_forecast(db, now)
 
     return {
         "battery_soc": latest_opt.current_soc,
         "battery_mode": latest_state.battery_mode if latest_state else None,
         "solar_power_kw": latest_opt.current_solar_kw,
-        "solar_forecast_today_kwh": latest_state.solar_forecast_today_kwh if latest_state else None,
+        "solar_forecast_today_kwh": solar_forecast.remaining_today_kwh(
+            now, latest_state.solar_forecast_today_kwh if latest_state else None),
+        "solar_forecast_source": solar_forecast.source,
         "solar_forecast_next_hour_kw": latest_state.solar_forecast_next_hour_kw if latest_state else None,
         "current_price_pence": latest_opt.current_price_pence,
         "price_classification": price_classification,

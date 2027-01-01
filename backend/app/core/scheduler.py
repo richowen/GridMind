@@ -40,26 +40,26 @@ def _build_solar_forecast_profile(
     prices,
     solar_now_kw: float,
     solar_forecast_remaining_kwh: Optional[float],
-    solcast_periods: Optional[Dict[datetime, float]] = None,
+    forecast_periods: Optional[Dict[datetime, float]] = None,
     correction: float = 1.0,
 ) -> List[float]:
     """Build a per-period solar forecast profile (kW per half-hour slot).
 
-    Uses Solcast's own half-hourly forecast (solcast_periods: naive UTC start -> kW). A
-    slot Solcast doesn't cover, such as tomorrow when only today could be read, takes the
-    figure for the same time the day before.
+    Uses a half-hourly forecast (forecast_periods: naive UTC start -> kW) from Open-Meteo
+    or Solcast. A slot it doesn't cover, such as tomorrow when only today could be read,
+    takes the figure for the same time the day before.
 
-    Without Solcast's half hours, the remaining-today forecast (kWh) is spread over the
+    Without half hours, Solcast's remaining-today forecast (kWh) is spread over the
     daylight slots, following the sun: nothing between sunset and sunrise, most around
     midday, adding up to the forecast. Without that either, solar_now_kw is assumed for
     every daylight slot.
 
-    Both of Solcast's forecasts are multiplied by correction: see core/solar_correction.py.
+    Every forecast is multiplied by correction: see core/solar_correction.py.
     """
-    if solcast_periods:
+    if forecast_periods:
         return [
-            correction * solcast_periods.get(
-                p.valid_from, solcast_periods.get(p.valid_from - timedelta(days=1), 0.0)
+            correction * forecast_periods.get(
+                p.valid_from, forecast_periods.get(p.valid_from - timedelta(days=1), 0.0)
             )
             for p in prices
         ]
@@ -151,7 +151,6 @@ async def optimization_loop():
         solar = await ha_client.get_solar_power()
         solar_forecast_today = await ha_client.get_solar_forecast_today()
         solar_forecast_1hr = await ha_client.get_solar_forecast_1hr()
-        solcast_periods = await ha_client.get_solar_forecast_periods()
         battery_mode = await ha_client.get_battery_mode()
         # Note 1: live BMS charge rate for LP upper-bound cap
         # BMS charge rate is in amps — convert to kW using live battery voltage
@@ -227,16 +226,18 @@ async def optimization_loop():
                     )
                 )
 
-            # Build per-period solar forecast profile, from Solcast's half hours if available
-            from app.core.solar_correction import solar_correction_from_db
-            solar_correction = solar_correction_from_db(db, now)
-            logger.info(f"Solcast's forecast is multiplied by {solar_correction:.2f} in this plan")
+            # Build per-period solar forecast profile, from the forecast's half hours if available
+            from app.core.solar_forecast import get_plan_forecast
+            solar_forecast = await get_plan_forecast(db, now)
+            solar_remaining_today = solar_forecast.remaining_today_kwh(now, solar_forecast_today)
+            logger.info(
+                f"Solar forecast for this plan: {solar_forecast.source}, multiplied by {solar_forecast.correction:.2f}")
             solar_profile = _build_solar_forecast_profile(
                 prices=price_periods,
                 solar_now_kw=solar or 0.0,
                 solar_forecast_remaining_kwh=solar_forecast_today,
-                solcast_periods=solcast_periods,
-                correction=solar_correction,
+                forecast_periods=solar_forecast.periods,
+                correction=solar_forecast.correction,
             )
 
             from app.core.load_profile import load_profile_from_db
@@ -290,7 +291,7 @@ async def optimization_loop():
                 battery_soc=soc,
                 battery_mode=battery_mode,
                 solar_power_kw=solar,
-                solar_forecast_today_kwh=solar_forecast_today,
+                solar_forecast_today_kwh=solar_forecast_today,  # Solcast's own: solar_correction.py learns from it
                 solar_forecast_next_hour_kw=solar_forecast_1hr,
                 current_price_pence=current_price,
                 load_energy_today_kwh=load_energy_today,
@@ -319,7 +320,8 @@ async def optimization_loop():
                 "battery_soc": soc,
                 "battery_mode": battery_mode,
                 "solar_power_kw": solar,
-                "solar_forecast_today_kwh": solar_forecast_today,
+                "solar_forecast_today_kwh": solar_remaining_today,
+                "solar_forecast_source": solar_forecast.source,
                 "solar_forecast_next_hour_kw": solar_forecast_1hr,
                 "current_price_pence": current_price,
                 "price_classification": price_classification,

@@ -37,6 +37,7 @@ export default function Dashboard() {
         <SolarCard
           powerKw={state.solar_power_kw}
           forecastKwh={state.solar_forecast_today_kwh}
+          forecastSource={state.solar_forecast_source}
         />
         <PriceCard
           pricePence={state.current_price_pence}
