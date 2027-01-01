@@ -316,10 +316,11 @@ def test_backup_section_when_switched_off(client, db):
 
 def test_backup_section_reports_reserve_risk_and_usable_energy(client, db, ha, monkeypatch):
     import app.core.settings_cache as sc
-    from app.core.backup_reserve import FeedStatus, risk_monitor
+    from app.core.backup_reserve import Cover, FeedStatus, risk_monitor
     from app.services.risk_feeds import RiskWindow
     add_healthy_data(db)
     sc._cache["backup_reserve_enabled"] = "true"
+    monkeypatch.setattr("app.core.backup_reserve.latest_cover", Cover(4.5, 50))
     ha.update({"get_battery_soc": 40.0, "number.foxinverter_min_soc_on_grid": 50.0, "number.foxinverter_min_soc": 10.0})
 
     async def state(entity_id):
@@ -332,6 +333,7 @@ def test_backup_section_reports_reserve_risk_and_usable_energy(client, db, ha, m
     body = client.get("/api/v1/agent/state").json()
     backup = body["backup"]
     assert backup["grid"] == "up" and backup["reserve_percent"] == 50 and backup["is_raised"] is True
+    assert backup["cover_hours"] == 4.5 and backup["aim_percent"] == 50
     assert backup["usable_kwh"] == 6.0   # (40% - 10%) of 20 kWh
     assert backup["inverter_min_soc_on_grid_percent"]["value"] == 50
     assert backup["risks"][0]["start"].endswith("Z")

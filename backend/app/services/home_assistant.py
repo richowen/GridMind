@@ -110,8 +110,11 @@ class HomeAssistantClient:
         unit = (entity.get("attributes") or {}).get("unit_of_measurement")
         return value / 1000 if unit == "W" else value
 
-    async def get_solar_forecast_periods(self) -> Dict[datetime, float]:
+    async def get_solar_forecast_periods(self, estimate: str = "pv_estimate") -> Dict[datetime, float]:
         """Return Solcast's half-hourly forecast for today and tomorrow.
+
+        estimate picks the figure: pv_estimate is the expected one, pv_estimate10 a low one
+        that solar should beat nine times in ten.
 
         Maps the start of each half hour (naive UTC) to average solar power in kW. Reads
         the detailedForecast attribute of Solcast's daily sensors. A day that can't be
@@ -128,7 +131,7 @@ class HomeAssistantClient:
             try:
                 periods.update({
                     datetime.fromisoformat(p["period_start"]).astimezone(timezone.utc).replace(tzinfo=None):
-                        float(p["pv_estimate"])
+                        float(p[estimate])
                     for p in entity["attributes"]["detailedForecast"]
                 })
             except (KeyError, TypeError, ValueError) as e:

@@ -1,14 +1,21 @@
 """How much battery to hold back for a power cut, and why.
 
-Two levels: a normal reserve, and a higher one while a storm warning or power cut is
-close. current_target() gives the level for now. The optimizer plans around it, and
-action_executor.apply_reserve() sets it as the inverter's on-grid minimum so the
-battery can't drain past it in Self Use.
+Two parts:
+- A minimum the plan never goes below, from current_target(). It is higher while a storm
+  warning or power cut is close.
+- An aim above it, from aim_profile(): enough for the next few hours of usual use less
+  forecast solar, so it moves through the day. The optimizer may dip below the aim when
+  prices make that worth it.
+
+Each cycle inverter_level() turns the plan into the inverter's on-grid minimum, which
+action_executor.apply_reserve() sets so the battery can't drain past it in Self Use.
 """
 
 import logging
-from dataclasses import dataclass
+import math
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from itertools import accumulate
 from typing import Dict, List, Optional
 
 from app.core.settings_cache import get_setting, get_setting_bool, get_setting_float
@@ -17,6 +24,8 @@ from app.services.risk_feeds import RiskWindow, fetch_met_office, fetch_power_cu
 logger = logging.getLogger(__name__)
 
 INVERTER_MIN_PERCENT = 10   # The Fox setting accepts 10-100
+LEVEL_STEP_PERCENT = 5      # Move the inverter's minimum in steps, so it changes a few times a day
+SLOTS_PER_DAY = 48
 
 
 @dataclass(frozen=True)
@@ -87,13 +96,89 @@ def current_target(now: datetime) -> Optional[ReserveTarget]:
     def clamp(percent: float) -> int:
         return round(min(max(percent, lowest), highest))
 
-    normal = clamp(get_setting_float("backup_reserve_percent", 30))
+    normal = clamp(get_setting_float("backup_reserve_percent", 15))
     raised = max(normal, clamp(get_setting_float("backup_reserve_risk_percent", 50)))
     lead = timedelta(hours=get_setting_float("risk_lead_hours", 12))
     risk = next((w for w in risk_monitor.windows(now) if w.start - lead <= now), None)
     if risk is None:
         return ReserveTarget(normal, "Normal backup reserve")
     return ReserveTarget(raised, risk.title, risk, max(risk.start, now))
+
+
+def battery_use(load_profile: List[float], solar_profile: List[float]) -> List[float]:
+    """What a power cut would take from the battery (kW) in each half hour: usual load less
+    solar. Negative where solar would be charging it. Pass a cautious solar forecast: one
+    that turns out too high leaves the house short."""
+    return [load - solar for load, solar in zip(load_profile, solar_profile)]
+
+
+def _use_at(use: List[float], slot: int) -> float:
+    """Battery use in a slot, taking later days to be like the last one in the profile."""
+    while slot >= len(use):
+        slot -= SLOTS_PER_DAY
+    return use[slot] if slot >= 0 else sum(use) / len(use)
+
+
+def _kwh_per_percent() -> float:
+    """Energy the house gets from 1% of the battery."""
+    return get_setting_float("battery_capacity_kwh", 10.6) / 100 * get_setting_float("battery_efficiency", 0.95)
+
+
+def aim_profile(use: List[float], off_grid_min: float) -> Optional[List[float]]:
+    """Battery % to aim for at the end of each half hour: enough for the hours that follow.
+
+    use comes from battery_use(), one value per half hour from now. Solar that arrives
+    later in the window can't help before then, so this covers the lowest point on the way.
+    """
+    slots = round(get_setting_float("backup_reserve_hours", 3) * 2)
+    if slots <= 0 or not use:
+        return None
+    highest = get_setting_float("battery_max_soc", 100)
+    per_percent = _kwh_per_percent()
+    aim = []
+    for t in range(len(use)):
+        needed = max(accumulate((_use_at(use, t + k) * 0.5 for k in range(1, slots + 1)), initial=0.0))
+        aim.append(min(highest, off_grid_min + needed / per_percent))
+    return aim
+
+
+def cover_hours(soc: float, off_grid_min: float, use: List[float]) -> Optional[float]:
+    """How long the battery would run the house from now, up to 24 hours."""
+    if not use:
+        return None
+    full = (100 - off_grid_min) * _kwh_per_percent()
+    left = max(0.0, soc - off_grid_min) * _kwh_per_percent()
+    for t in range(SLOTS_PER_DAY):
+        needed = _use_at(use, t) * 0.5
+        if needed > left:
+            return round((t + left / needed) * 0.5, 1)
+        left = min(full, left - needed)
+    return 24.0
+
+
+def inverter_level(target: ReserveTarget, aim: Optional[List[float]], soc: float, plan: list) -> ReserveTarget:
+    """What to set as the inverter's minimum now: the aim, unless the plan dips below it.
+
+    Never above the battery's present level unless the target itself is, so that following
+    the aim upwards can't make the inverter charge at a bad price.
+    """
+    if not aim:
+        return target
+    planned = min(soc, plan[0].soc_end_percent) if plan else soc
+    level = LEVEL_STEP_PERCENT * min(round(aim[0] / LEVEL_STEP_PERCENT), math.floor(planned / LEVEL_STEP_PERCENT))
+    if level <= target.percent:
+        return target
+    return replace(target, percent=level, reason="Holding battery for the next few hours")
+
+
+@dataclass(frozen=True)
+class Cover:
+    hours: Optional[float]         # Usual use the battery could supply now
+    aim_percent: Optional[int]     # Level being aimed for now
+
+
+# From the latest optimization cycle, for the dashboard and the agent API.
+latest_cover: Optional[Cover] = None
 
 
 def backup_payload(now: datetime) -> Optional[dict]:
@@ -107,6 +192,9 @@ def backup_payload(now: datetime) -> Optional[dict]:
         return None
     return {
         "reserve_percent": target.percent if target else None,
+        "aim_percent": latest_cover.aim_percent if target and latest_cover else None,
+        "aim_hours": get_setting_float("backup_reserve_hours", 3),
+        "cover_hours": latest_cover.hours if target and latest_cover else None,
         "is_raised": bool(target and target.risk),
         "outage_since": grid_monitor.outage_since.isoformat() + "Z" if grid_monitor.outage_since else None,
         "feed_errors": errors,

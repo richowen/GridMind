@@ -243,9 +243,24 @@ async def optimization_loop():
                 db, now, price_periods, get_setting_float("assumed_load_kw", 2.0)
             )
 
-            from app.core.backup_reserve import backup_payload, current_target
+            from app.core import backup_reserve
             from app.core.grid_monitor import grid_monitor
-            reserve = current_target(now)
+            reserve = backup_reserve.current_target(now)
+            reserve_aim = None
+            if reserve:
+                off_grid_min = await ha_client.get_state_float(
+                    get_setting("ha_entity_min_soc_off_grid", "number.foxinverter_min_soc"))
+                if off_grid_min is None:
+                    off_grid_min = backup_reserve.INVERTER_MIN_PERCENT
+                # The low forecast, or no solar if there isn't one: see battery_use().
+                low_solar = await ha_client.get_solar_forecast_periods("pv_estimate10")
+                battery_use = backup_reserve.battery_use(
+                    load_profile, [low_solar.get(p.valid_from, 0.0) for p in price_periods])
+                reserve_aim = backup_reserve.aim_profile(battery_use, off_grid_min)
+                backup_reserve.latest_cover = backup_reserve.Cover(
+                    backup_reserve.cover_hours(soc, off_grid_min, battery_use),
+                    round(max(reserve.percent, reserve_aim[0])) if reserve_aim else None,
+                )
 
             inp = OptimizationInput(
                 battery_soc=soc,
@@ -262,6 +277,7 @@ async def optimization_loop():
                 ),
                 reserve_percent=reserve.percent if reserve else None,
                 reserve_by=reserve.reserve_by if reserve else None,
+                reserve_aim=reserve_aim,
             )
 
             result = await run_optimization(inp)
@@ -279,6 +295,8 @@ async def optimization_loop():
                 )
             else:
                 # Apply to HA — pass db so action logs share this session
+                if reserve:
+                    reserve = backup_reserve.inverter_level(reserve, reserve_aim, soc, result.plan)
                 await action_executor.apply_reserve(reserve, db)
                 await action_executor.apply_battery(result, db=db)
             last_optimization = (utcnow(), result)
@@ -345,7 +363,7 @@ async def optimization_loop():
                 "decision_reason": result.decision_reason,
                 "live_charge_rate_kw": live_charge_rate,
                 "vpp_event": _build_vpp_event_payload(vpp_event, now),
-                "backup": backup_payload(now),
+                "backup": backup_reserve.backup_payload(now),
                 "last_updated": utcnow().isoformat() + "Z",
             },
         })

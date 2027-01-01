@@ -20,6 +20,9 @@ export interface BackupRisk {
 /** Null on LiveState when no backup feature is switched on. */
 export interface BackupStatus {
   reserve_percent: number | null
+  aim_percent: number | null
+  aim_hours: number
+  cover_hours: number | null
   is_raised: boolean
   outage_since: string | null
   risks: BackupRisk[]

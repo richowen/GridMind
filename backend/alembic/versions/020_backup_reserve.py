@@ -21,8 +21,10 @@ def upgrade() -> None:
         INSERT IGNORE INTO system_settings (`key`, `value`, value_type, category, description) VALUES
         ('backup_reserve_enabled', 'false', 'bool', 'backup',
          'Hold a battery reserve for power cuts (sets the inverter''s on-grid minimum)'),
-        ('backup_reserve_percent', '30', 'float', 'backup', 'Normal reserve (battery %)'),
-        ('backup_reserve_risk_percent', '50', 'float', 'backup', 'Reserve while a power cut is more likely (battery %)'),
+        ('backup_reserve_percent', '15', 'float', 'backup', 'Never go below this (battery %)'),
+        ('backup_reserve_hours', '3', 'float', 'backup',
+         'Aim to hold this many hours of usual use, dipping towards the level above only when prices make it worthwhile (0 = off)'),
+        ('backup_reserve_risk_percent', '50', 'float', 'backup', 'Never go below this while a power cut is more likely (battery %)'),
         ('risk_warnings_enabled', 'false', 'bool', 'backup', 'Check for storm warnings and planned power cuts'),
         ('risk_lead_hours', '12', 'float', 'backup', 'Start raising the reserve this many hours before a warning begins'),
         ('risk_met_office_region', '', 'string', 'backup', 'Met Office region'),

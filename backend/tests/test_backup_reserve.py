@@ -29,7 +29,7 @@ def storm(start_in_hours, length=6):
 @pytest.fixture
 def settings(monkeypatch):
     monkeypatch.setattr(br.risk_monitor, "feeds", {})
-    sc._cache.update({"backup_reserve_enabled": "true", "backup_reserve_percent": "30",
+    sc._cache.update({"backup_reserve_enabled": "true", "backup_reserve_percent": "30", "backup_reserve_hours": "3",
                       "backup_reserve_risk_percent": "50", "risk_lead_hours": "12"})
     return sc._cache
 
@@ -139,6 +139,106 @@ def test_solver_stops_at_its_time_limit_and_still_gives_a_plan(monkeypatch):
     started = time.monotonic()
     assert plan([40.0] * 8 + [10.0] * 40, 48).plan
     assert time.monotonic() - started < 10
+
+
+# ── Following usual use ───────────────────────────────────────────────────────
+
+@pytest.fixture
+def battery(settings):
+    """1% of the battery runs the house on 0.1 kWh, so the sums are easy."""
+    settings.update({"battery_capacity_kwh": "10", "battery_efficiency": "1", "battery_max_soc": "90"})
+    return settings
+
+
+def test_aim_covers_the_next_hours_of_usual_use(battery):
+    busy_evening = [0.2] * 10 + [1.0] * 6 + [0.2] * 32
+    aim = br.aim_profile(busy_evening, 10)
+    assert aim[0] == pytest.approx(10 + 6)           # 3 h at 0.2 kW = 0.6 kWh
+    assert aim[9] == pytest.approx(10 + 30)          # 3 h at 1 kW, just before it gets busy
+    assert aim[47] == pytest.approx(10 + 6)          # Runs on into tomorrow
+    assert br.aim_profile([9.0] * 48, 10)[0] == 90   # Never above the battery's maximum
+
+
+def test_solar_lowers_the_aim_only_while_it_shines(battery):
+    load, sunny = [1.0] * 48, [0.0] * 10 + [0.5] * 6 + [3.0] * 6 + [0.0] * 26
+    aim = br.aim_profile(br.battery_use(load, sunny), 10)
+    assert aim[0] == pytest.approx(10 + 30)          # Dark for the next 3 h: solar later is no help
+    assert aim[9] == pytest.approx(10 + 15)          # Solar covers half the use
+    assert aim[15] == pytest.approx(10)              # Solar covers all of it
+    late = br.aim_profile(br.battery_use([1.0] * 48, [0.0] * 5 + [9.0] * 43), 10)
+    assert late[0] == pytest.approx(10 + 20)         # Must still last the 2 h until solar starts
+
+
+def test_sunny_tomorrow_means_buying_less_overnight():
+    prices, aim = [15.0] * 20 + [30.0] * 28, [30.0] * 48
+    bought = [sum(p.charge_kw for p in plan(prices, 30, reserve_percent=15, reserve_aim=aim,
+                                            solar_forecast_profile=solar).plan[:20])
+              for solar in ([0.0] * 48, [0.0] * 24 + [5.0] * 16 + [0.0] * 8)]
+    assert bought[1] < bought[0] - 3
+
+
+def test_solar_recharging_the_battery_extends_cover(battery):
+    assert br.cover_hours(20, 10, [1.0] * 48) == 1.0
+    assert br.cover_hours(20, 10, br.battery_use([1.0] * 48, [0.0] + [3.0] * 3 + [0.0] * 44)) == 5.5
+
+
+def test_aim_can_be_switched_off(battery):
+    battery["backup_reserve_hours"] = "0"
+    assert br.aim_profile([1.0] * 48, 10) is None
+    assert br.aim_profile([], 10) is None
+
+
+@pytest.mark.parametrize("soc, hours", [(10, 0), (5, 0), (15, 0.5), (22, 1.2), (90, 8.0)])
+def test_cover_hours(battery, soc, hours):
+    assert br.cover_hours(soc, 10, [1.0] * 48) == hours
+
+
+def test_plan_holds_the_aim_at_ordinary_prices_and_dips_for_a_peak():
+    """A small saving isn't worth losing backup for. A large one is, down to the minimum."""
+    def lowest(peak, **kw):
+        prices = [20.0] * 8 + [peak] * 20 + [20.0] * 20
+        return min(p.soc_end_percent for p in plan(prices, 50, **kw).plan[:28])
+    aim = [40.0] * 48
+    assert lowest(25.0, reserve_percent=15) < 20
+    assert lowest(25.0, reserve_percent=15, reserve_aim=aim) >= 39.9
+    assert 14.9 <= lowest(60.0, reserve_percent=15, reserve_aim=aim) < 20
+
+
+def test_shortfall_is_not_counted_as_money():
+    out = plan([20.0] * 48, 12, reserve_aim=[90.0] * 48, load_profile=[0.0] * 48)
+    spent = sum(0.5 * (p.grid_import_kw * 20 - p.grid_export_kw * p.export_price_pence + p.discharge_kw * 2)
+                for p in out.plan)
+    assert out.objective_value == pytest.approx(spent, abs=1)
+
+
+@pytest.mark.parametrize("aim, soc, planned, expected", [
+    (33, 60, 55, 35),    # Plenty left: hold the aim
+    (33, 32, 32, 30),    # Short of it but not discharging: hold what there is
+    (33, 32, 24, 20),    # The plan uses some at a peak: make room for that
+    (33, 20, 40, 20),    # Charging: don't go above the present level
+    (33, 17, 16, 15),    # Never below the minimum
+    (33, 60, None, 35),  # No plan: hold the aim
+])
+def test_inverter_level_follows_the_plan(aim, soc, planned, expected):
+    period = type("P", (), {"soc_end_percent": planned})
+    target = br.ReserveTarget(15, "Normal backup reserve")
+    assert br.inverter_level(target, [aim], soc, [period] if planned else []).percent == expected
+
+
+async def test_cycle_sends_the_followed_level_to_the_inverter(battery, monkeypatch):
+    from tests.test_scheduler_soc import _run_loop
+    battery["backup_reserve_percent"] = "15"
+    monkeypatch.setattr(br, "latest_cover", None)
+    monkeypatch.setattr("app.core.load_profile.load_profile_from_db", lambda *a: [1.0] * 48)
+    monkeypatch.setattr(br, "battery_use", lambda load, solar: load)   # No prices here, so no solar slots
+    monkeypatch.setattr(ha_client, "get_state_float", AsyncMock(return_value=10.0))
+    apply = AsyncMock()
+    monkeypatch.setattr(action_executor, "apply_reserve", apply)
+    await _run_loop(soc=70.0)
+    assert apply.call_args.args[0].percent == 40
+    assert br.latest_cover == br.Cover(6.0, 40)
+    payload = br.backup_payload(NOW)
+    assert (payload["reserve_percent"], payload["aim_percent"], payload["cover_hours"]) == (15, 40, 6.0)
 
 
 # ── Inverter minimum ──────────────────────────────────────────────────────────

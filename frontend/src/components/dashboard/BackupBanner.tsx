@@ -12,8 +12,11 @@ const FEED_NAMES: Record<string, string> = {
 const formatTime = (iso: string) =>
   new Date(iso).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })
 
+const formatHours = (hours: number) =>
+  hours >= 24 ? '24 hours or more' : `${hours} ${hours === 1 ? 'hour' : 'hours'}`
+
 export default function BackupBanner({ backup }: { backup: BackupStatus }) {
-  const { reserve_percent, is_raised, outage_since, risks, feed_errors } = backup
+  const { reserve_percent, aim_percent, aim_hours, cover_hours, is_raised, outage_since, risks, feed_errors } = backup
   const urgent = outage_since !== null || is_raised
   const Icon = outage_since ? Zap : is_raised ? TriangleAlert : ShieldCheck
 
@@ -21,7 +24,9 @@ export default function BackupBanner({ backup }: { backup: BackupStatus }) {
     ? `Grid down since ${formatTime(outage_since)}`
     : reserve_percent === null
       ? 'No battery reserve is being held'
-      : `Holding ${reserve_percent}% of the battery for a power cut`
+      : cover_hours === null
+        ? `Keeping at least ${reserve_percent}% of the battery for a power cut`
+        : `The battery would last about ${formatHours(cover_hours)} in a power cut`
 
   return (
     <div className={`flex items-start gap-3 rounded-lg border p-4 ${
@@ -38,6 +43,13 @@ export default function BackupBanner({ backup }: { backup: BackupStatus }) {
           {!outage_since && is_raised && <Pill variant="signal" size="xs">Raised</Pill>}
           <span className="font-medium text-foreground">{title}</span>
         </div>
+        {!outage_since && reserve_percent !== null && aim_percent !== null && (
+          <p className="text-muted-foreground">
+            {aim_percent > reserve_percent
+              ? `Aiming for ${aim_percent}%, enough for ${formatHours(aim_hours)} of your usual use. Never planned below ${reserve_percent}%.`
+              : `Keeping at least ${reserve_percent}%.`}
+          </p>
+        )}
         {outage_since && (
           <p className="text-muted-foreground">Immersions and your chosen devices are turned off to make the battery last.</p>
         )}

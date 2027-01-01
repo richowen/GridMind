@@ -16,6 +16,7 @@ from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.core import backup_reserve
 from app.core.backup_reserve import current_target, risk_monitor
 from app.core.grid_monitor import grid_is_up, grid_monitor
 from app.core.history_summary import summarise
@@ -288,6 +289,8 @@ async def get_state(db: Session = Depends(get_db)):
             grid={True: "up", False: "down", None: "unknown"}[grid_up],
             outage_since=grid_monitor.outage_since,
             reserve_percent=target.percent if target else None,
+            aim_percent=backup_reserve.latest_cover.aim_percent if target and backup_reserve.latest_cover else None,
+            cover_hours=backup_reserve.latest_cover.hours if target and backup_reserve.latest_cover else None,
             reserve_reason=target.reason if target else None,
             is_raised=bool(target and target.risk),
             inverter_min_soc_on_grid_percent=_reading(min_on, now),
