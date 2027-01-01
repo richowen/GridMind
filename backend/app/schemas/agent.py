@@ -130,7 +130,7 @@ class BackupState(UTCModel):
     grid: Literal["up", "down", "unknown"] = Field(description="From the inverter's own state")
     outage_since: Optional[datetime] = Field(None, description="Set only while GridMind is responding to a power cut")
     reserve_percent: Optional[int] = Field(None, description="Level the plan never goes below now. Null if the reserve is switched off")
-    aim_percent: Optional[int] = Field(None, description="Level being aimed for now, from usual use. The plan may dip below it when prices make that worthwhile")
+    aim_percent: Optional[int] = Field(None, description="Level being aimed for now, from usual use plus a margin for a busy day. The plan may dip below it when prices make that worthwhile")
     cover_hours: Optional[float] = Field(None, description="Hours the battery could run the house from now at its usual use, up to 24. Null if the reserve is switched off")
     reserve_reason: Optional[str] = None
     is_raised: bool = Field(False, description="True while a storm warning or power cut has raised the reserve")

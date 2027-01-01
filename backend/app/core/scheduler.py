@@ -261,11 +261,12 @@ async def optimization_loop():
                     off_grid_min = backup_reserve.INVERTER_MIN_PERCENT
                 # The low forecast, or no solar if there isn't one: see battery_use().
                 low_solar = await ha_client.get_solar_forecast_periods("pv_estimate10")
-                battery_use = backup_reserve.battery_use(
-                    load_profile, [low_solar.get(p.valid_from, 0.0) for p in price_periods])
-                reserve_aim = backup_reserve.aim_profile(battery_use, off_grid_min)
+                low_solar = [low_solar.get(p.valid_from, 0.0) for p in price_periods]
+                reserve_aim = backup_reserve.aim_profile(
+                    backup_reserve.battery_use(load_profile, low_solar, backup_reserve.BUSY_MARGIN), off_grid_min)
                 backup_reserve.latest_cover = backup_reserve.Cover(
-                    backup_reserve.cover_hours(soc, off_grid_min, battery_use),
+                    backup_reserve.cover_hours(
+                        soc, off_grid_min, backup_reserve.battery_use(load_profile, low_solar)),
                     round(max(reserve.percent, reserve_aim[0])) if reserve_aim else None,
                 )
 
@@ -303,8 +304,8 @@ async def optimization_loop():
             else:
                 # Apply to HA — pass db so action logs share this session
                 if reserve:
-                    reserve = backup_reserve.inverter_level(reserve, reserve_aim, soc, result.plan)
-                await action_executor.apply_reserve(reserve, db)
+                    reserve = backup_reserve.inverter_level(reserve, reserve_aim, result.plan)
+                await action_executor.apply_reserve(reserve, db, soc)
                 await action_executor.apply_battery(result, db=db)
             last_optimization = (utcnow(), result)
 

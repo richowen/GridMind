@@ -123,9 +123,9 @@ def soc_floor_kwh(t: int, initial_soc_kwh: float, min_soc_kwh: float) -> float:
 # minutes proving a plan it already has is the best. Stop and use the best plan found.
 SOLVER_TIME_LIMIT_SECONDS = 20
 
-# What being short of the reserve aim counts as costing: pence per kWh short, per hour. At 8
-# the plan only dips below the aim for a real peak, and refills within an hour or two of it.
-RESERVE_SHORTFALL_PENCE = 8.0
+# What being short of the reserve aim counts as costing: pence per kWh short, per hour. In
+# replays of real days, 4 held as much backup as a fixed 30% for under half the cost.
+RESERVE_SHORTFALL_PENCE = 4.0
 
 # A raised reserve is treated as met within this many percent of its level.
 RESERVE_TOLERANCE_PERCENT = 3.0

@@ -73,7 +73,7 @@ in Settings → **Power Cut Backup**.
 
 | Feature | What it does |
 |---|---|
-| **Reserve** | Aims to keep enough battery for the next 3 hours of your usual use, less the solar expected in that time, so the level moves through the day. GridMind dips below that when prices make it worthwhile, but never plans below a fixed minimum (15% by default). It moves the inverter's on-grid minimum to match, so the battery can't drain past it in Self Use. Switching it off puts the minimum back to `battery_min_soc`. |
+| **Reserve** | Aims to keep enough battery for the next 3 hours, based on your usual use plus 30% for a busy day, less the solar expected in that time, so the level moves through the day. GridMind dips below that when prices make it worthwhile, but never plans below a fixed minimum (15% by default). It moves the inverter's on-grid minimum to match, so the battery can't drain past it in Self Use. Switching it off puts the minimum back to `battery_min_soc`. |
 | **Risk warnings** | Raises the fixed minimum (to 50% by default) from 12 hours before a Met Office warning or planned power cut starts until it ends. Checked every 15 minutes. |
 | **Power cut response** | When the inverter reports it is off grid, turns off the immersions and any thermostats or switches you list, and sends the inverter no commands. Listed devices are kept off for the whole cut, even if a schedule turns them on. Immersion rules and battery control resume once the grid has been up for 5 minutes. Listed devices stay off until you or a schedule turn them on. |
 
@@ -81,8 +81,10 @@ Good to know:
 
 - The inverter has a second minimum for when the grid is down (`number.foxinverter_min_soc`). The battery stops there in a
   power cut, so only what's above it counts as backup. GridMind reads it but never changes it.
-- "Usual use" is the house's average for that time of day over the last three weeks, so a busier evening runs out sooner.
-  Solar counts at Solcast's low estimate (`pv_estimate10`), because a forecast that turns out too high would leave you short.
+- "Usual use" is the house's average for that time of day over the last three weeks, so a much busier evening can still run
+  out sooner. Solar counts at Solcast's low estimate (`pv_estimate10`), because a forecast that turns out too high would leave you short.
+- GridMind never raises the inverter's minimum above the battery's present level. That would make a Fox inverter charge
+  from the grid straight away, whatever the price. It charges first, then raises the minimum.
 - To use a listed device during a power cut, take it off the list. An immersion stays on if you override it in GridMind.
 - A power cut is noticed within about a minute, so a load bigger than the inverter can supply may trip it first.
 - Risk warnings need a Met Office region, and a postcode for power cuts. The power cut list covers National Grid Electricity

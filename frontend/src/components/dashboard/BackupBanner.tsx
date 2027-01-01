@@ -46,7 +46,7 @@ export default function BackupBanner({ backup }: { backup: BackupStatus }) {
         {!outage_since && reserve_percent !== null && aim_percent !== null && (
           <p className="text-muted-foreground">
             {aim_percent > reserve_percent
-              ? `Aiming for ${aim_percent}%, enough for ${formatHours(aim_hours)} of your usual use. Never planned below ${reserve_percent}%.`
+              ? `Aiming for ${aim_percent}%, enough for ${formatHours(aim_hours)} even if you use more than usual. Never planned below ${reserve_percent}%.`
               : `Keeping at least ${reserve_percent}%.`}
           </p>
         )}

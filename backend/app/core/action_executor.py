@@ -92,12 +92,13 @@ class ActionExecutor:
                     db=db,
                 )
 
-    async def apply_reserve(self, target, db: Session) -> None:
+    async def apply_reserve(self, target, db: Session, soc: float) -> None:
         """Set the inverter's on-grid minimum to the backup reserve.
 
         When the reserve is switched off (target is None), put the minimum back to
         battery_min_soc once, and only if GridMind was the last to raise it.
         """
+        from app.core.backup_reserve import level_to_write
         from app.core.settings_cache import get_setting, get_setting_float
 
         entity_id = get_setting("ha_entity_min_soc_on_grid", "number.foxinverter_min_soc_on_grid")
@@ -118,8 +119,10 @@ class ActionExecutor:
         if current is None:
             logger.warning(f"Backup reserve: {entity_id} is unavailable, trying again next cycle")
             return
-        if target is not None and round(current) == wanted:
-            return
+        if target is not None:
+            wanted = level_to_write(wanted, current, soc)
+            if round(current) == wanted:
+                return
         success = await ha_client.set_number(entity_id, wanted)
         _log_action("backup_reserve", entity_id, str(round(current)), str(wanted),
                     "backup_reserve", reason, success, db=db)

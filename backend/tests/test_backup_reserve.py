@@ -211,18 +211,29 @@ def test_shortfall_is_not_counted_as_money():
     assert out.objective_value == pytest.approx(spent, abs=1)
 
 
-@pytest.mark.parametrize("aim, soc, planned, expected", [
-    (33, 60, 55, 35),    # Plenty left: hold the aim
-    (33, 32, 32, 30),    # Short of it but not discharging: hold what there is
-    (33, 32, 24, 20),    # The plan uses some at a peak: make room for that
-    (33, 20, 40, 20),    # Charging: don't go above the present level
-    (33, 17, 16, 15),    # Never below the minimum
-    (33, 60, None, 35),  # No plan: hold the aim
+@pytest.mark.parametrize("aim, discharge, planned, expected", [
+    (33, 2, 55, 35),       # Using the battery, but staying above the aim
+    (33, 0, 29, 35),       # Short of the aim and not using it: keep holding
+    (33, 2, 24, 20),       # The plan uses some at a peak: make room for that
+    (33, 2, 16, 15),       # Never below the minimum
+    (33, None, None, 35),  # No plan: hold the aim
 ])
-def test_inverter_level_follows_the_plan(aim, soc, planned, expected):
-    period = type("P", (), {"soc_end_percent": planned})
+def test_inverter_level_follows_the_plan(aim, discharge, planned, expected):
+    period = type("P", (), {"soc_end_percent": planned, "discharge_kw": discharge})
     target = br.ReserveTarget(15, "Normal backup reserve")
-    assert br.inverter_level(target, [aim], soc, [period] if planned else []).percent == expected
+    assert br.inverter_level(target, [aim], [period] if planned else []).percent == expected
+
+
+@pytest.mark.parametrize("wanted, current, soc, expected", [
+    (35, 10, 60, 35),
+    (35, 10, 28, 25),   # Above the battery's level the inverter would charge itself at any price
+    (35, 30, 29, 30),   # Drifted below the minimum while idle: leave it
+    (15, 10, 10, 10),
+    (50, 30, 42, 40),   # Storm: rises as GridMind charges
+    (20, 35, 29, 20),   # Lowering is always safe
+])
+def test_minimum_is_never_raised_above_the_battery(wanted, current, soc, expected):
+    assert br.level_to_write(wanted, current, soc) == expected
 
 
 async def test_cycle_sends_the_followed_level_to_the_inverter(battery, monkeypatch):
@@ -230,15 +241,16 @@ async def test_cycle_sends_the_followed_level_to_the_inverter(battery, monkeypat
     battery["backup_reserve_percent"] = "15"
     monkeypatch.setattr(br, "latest_cover", None)
     monkeypatch.setattr("app.core.load_profile.load_profile_from_db", lambda *a: [1.0] * 48)
-    monkeypatch.setattr(br, "battery_use", lambda load, solar: load)   # No prices here, so no solar slots
+    monkeypatch.setattr(br, "battery_use", lambda load, solar, margin=1.0: [x * margin for x in load])   # No prices here, so no solar slots
     monkeypatch.setattr(ha_client, "get_state_float", AsyncMock(return_value=10.0))
     apply = AsyncMock()
     monkeypatch.setattr(action_executor, "apply_reserve", apply)
     await _run_loop(soc=70.0)
-    assert apply.call_args.args[0].percent == 40
-    assert br.latest_cover == br.Cover(6.0, 40)
+    target, _, soc = apply.call_args.args
+    assert (target.percent, soc) == (50, 70.0)        # 10% + 3 h at 1 kW, and 30% more for a busy evening
+    assert br.latest_cover == br.Cover(6.0, 49)
     payload = br.backup_payload(NOW)
-    assert (payload["reserve_percent"], payload["aim_percent"], payload["cover_hours"]) == (15, 40, 6.0)
+    assert (payload["reserve_percent"], payload["aim_percent"], payload["cover_hours"]) == (15, 49, 6.0)
 
 
 # ── Inverter minimum ──────────────────────────────────────────────────────────
@@ -271,7 +283,7 @@ def inverter(monkeypatch):
 async def test_inverter_minimum_is_set_once_then_put_back(db, inverter):
     target = br.ReserveTarget(30, "Normal backup reserve")
     for t in (target, target, None, None):
-        await action_executor.apply_reserve(t, db)
+        await action_executor.apply_reserve(t, db, 80.0)
         db.commit()
     assert inverter["writes"] == [30, 10]
     assert [(a.old_value, a.new_value) for a in db.query(SystemAction)] == [("10", "30"), ("30", "10")]
@@ -279,7 +291,7 @@ async def test_inverter_minimum_is_set_once_then_put_back(db, inverter):
 
 async def test_inverter_minimum_is_left_alone_if_gridmind_never_set_it(db, inverter):
     inverter["min"] = 25.0
-    await action_executor.apply_reserve(None, db)
+    await action_executor.apply_reserve(None, db, 80.0)
     assert inverter["writes"] == []
 
 
@@ -287,11 +299,18 @@ async def test_failed_write_is_retried(db, inverter, monkeypatch):
     write = AsyncMock(return_value=False)
     monkeypatch.setattr(ha_client, "set_number", write)
     for _ in range(2):
-        await action_executor.apply_reserve(br.ReserveTarget(30, "x"), db)
+        await action_executor.apply_reserve(br.ReserveTarget(30, "x"), db, 80.0)
     assert write.await_count == 2
+
+
+async def test_low_battery_does_not_make_the_inverter_charge_itself(db, inverter):
+    await action_executor.apply_reserve(br.ReserveTarget(50, "Storm"), db, 12.0)
+    assert inverter["writes"] == []
+    await action_executor.apply_reserve(br.ReserveTarget(50, "Storm"), db, 38.0)
+    assert inverter["writes"] == [35]
 
 
 async def test_unavailable_inverter_minimum_is_not_written(db, inverter):
     inverter["min"] = None
-    await action_executor.apply_reserve(br.ReserveTarget(30, "x"), db)
+    await action_executor.apply_reserve(br.ReserveTarget(30, "x"), db, 80.0)
     assert inverter["writes"] == []
