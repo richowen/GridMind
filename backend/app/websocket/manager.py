@@ -26,6 +26,7 @@ async def _fetch_initial_state(db) -> Optional[dict]:
     Extracted from WebSocketManager.handle() so the connection manager stays
     focused on connection lifecycle rather than business logic.
     """
+    from app.core.backup_reserve import backup_payload
     from app.core.scheduler import _build_vpp_event_payload
     from app.core.settings_cache import get_settings
     from app.models.optimization import OptimizationResult, SystemState
@@ -74,6 +75,7 @@ async def _fetch_initial_state(db) -> Optional[dict]:
         "decision_reason": latest_opt.decision_reason,
         "live_charge_rate_kw": None,  # Not stored in DB; populated by next broadcast
         "vpp_event": _build_vpp_event_payload(vpp_event, now),
+        "backup": backup_payload(now),
         "last_updated": (latest_opt.timestamp.isoformat() + "Z") if latest_opt.timestamp else None,
     }
 

@@ -16,7 +16,10 @@ from apscheduler.schedulers.base import STATE_PAUSED, STATE_RUNNING
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from app.core.backup_reserve import current_target, risk_monitor
+from app.core.grid_monitor import grid_is_up, grid_monitor
 from app.core.history_summary import summarise
+from app.core.optimizer import RESERVE_TOLERANCE_PERCENT
 from app.core.settings_cache import get_setting, get_setting_float, get_setting_int
 from app.database import get_db
 from app.models.actions import SystemAction
@@ -26,7 +29,7 @@ from app.models.overrides import ManualOverride
 from app.models.prices import ElectricityPrice
 from app.schemas.agent import (
     AgentHistory, AgentPlan, AgentState, BatteryState, DecisionState, EnergyToday,
-    ImmersionOverride, ImmersionState, PlanPeriodOut, PowerState, PriceSlot, PriceState, Reading, SolarState, VppEvent, AgentWarning,
+    BackupRisk, BackupState, ImmersionOverride, ImmersionState, RiskFeed, PlanPeriodOut, PowerState, PriceSlot, PriceState, Reading, SolarState, VppEvent, AgentWarning,
 )
 from app.utils import LOCAL_TZ, utcnow
 
@@ -63,7 +66,7 @@ def describe():
         "purpose": "Controls a home battery and immersion heaters using solar and electricity prices.",
         "read_only": True,
         "endpoints": {
-            "/api/v1/agent/state": "Everything about now: battery, solar, grid and house power, prices, latest decision, immersions, warnings.",
+            "/api/v1/agent/state": "Everything about now: battery, solar, grid and house power, prices, latest decision, immersions, power cut backup, warnings.",
             "/api/v1/agent/plan": "The optimizer's latest plan for each half hour ahead.",
             "/api/v1/agent/history": "Summaries of the past. Parameters: hours (1-2160), resolution (half_hour, hour, day).",
             "/api/v1/history/actions": "Every command sent to Home Assistant. Parameters: hours, action_type, limit.",
@@ -81,7 +84,7 @@ def describe():
         "limits": [
             "power and energy_today are live only. house_kw is unavailable during Force Charge, when the sensor is wrong.",
             "History has no grid or battery power, because GridMind does not store it.",
-            "planning_min_soc_percent limits GridMind's plan only. The inverter has its own minimum.",
+            "planning_min_soc_percent limits GridMind's plan only. The inverter's own minimums are in backup.",
             "load_kwh reads low while the inverter is in Force Charge.",
         ],
     }
@@ -140,7 +143,7 @@ async def get_state(db: Session = Depends(get_db)):
         device_reads.append(_live(
             ha_client.get_temperature(d.temp_sensor_entity_id) if d.temp_sensor_entity_id else none()
         ))
-    soc, mode, solar, forecast_today, forecast_1hr, amps, volts, vpp, *rest = await asyncio.gather(
+    soc, mode, solar, forecast_today, forecast_1hr, amps, volts, vpp, min_on, min_off, inverter_state, *rest = await asyncio.gather(
         _live(ha_client.get_battery_soc()),
         _live(ha_client.get_battery_mode()),
         _live(ha_client.get_solar_power()),
@@ -149,6 +152,9 @@ async def get_state(db: Session = Depends(get_db)):
         _live(ha_client.get_charge_rate_amps()),
         _live(ha_client.get_battery_voltage()),
         _live(axle_client.get_active_event()),
+        _live(ha_client.get_state_float(get_setting("ha_entity_min_soc_on_grid", "number.foxinverter_min_soc_on_grid"))),
+        _live(ha_client.get_state_float(get_setting("ha_entity_min_soc_off_grid", "number.foxinverter_min_soc"))),
+        _live(ha_client.get_state(get_setting("ha_entity_inverter_state", "sensor.foxinverter_inverter_state"))),
         *entity_reads,
         *device_reads,
     )
@@ -214,6 +220,16 @@ async def get_state(db: Session = Depends(get_db)):
     if failed:
         warn("failed_actions", f"{failed} commands to Home Assistant failed in the last 24 hours. See /api/v1/history/actions.")
 
+    grid_up = grid_is_up(inverter_state)
+    target = current_target(now)
+    if grid_up is False or grid_monitor.outage_since is not None:
+        warn("grid_down", "The grid is down and the house is running on the battery.")
+    if target and soc_reading.value is not None and soc_reading.value < target.percent - RESERVE_TOLERANCE_PERCENT:
+        warn("reserve_not_met", f"The battery is at {soc_reading.value:.0f}%, below the {target.percent}% backup reserve.")
+    for name, feed in risk_monitor.feeds.items():
+        if feed.error:
+            warn("risk_feed_failed", f"The {name} check is failing, so a warning could be missed: {feed.error}")
+
     immersions = []
     for i, d in enumerate(devices):
         override = overrides.get(d.id)
@@ -268,6 +284,23 @@ async def get_state(db: Session = Depends(get_db)):
         ) if decision else DecisionState(),
         immersions=immersions,
         vpp_event=VppEvent(start=vpp[0], end=vpp[1], is_active=vpp[0] <= now <= vpp[1]) if vpp else None,
+        backup=BackupState(
+            grid={True: "up", False: "down", None: "unknown"}[grid_up],
+            outage_since=grid_monitor.outage_since,
+            reserve_percent=target.percent if target else None,
+            reserve_reason=target.reason if target else None,
+            is_raised=bool(target and target.risk),
+            inverter_min_soc_on_grid_percent=_reading(min_on, now),
+            inverter_min_soc_off_grid_percent=_reading(min_off, now),
+            usable_kwh=(
+                round(max(0.0, soc_reading.value - min_off) / 100 * capacity, 2)
+                if soc_reading.value is not None and min_off is not None else None
+            ),
+            risks=[BackupRisk(source=w.source, title=w.title, start=w.start, end=w.end, url=w.url)
+                   for w in risk_monitor.windows(now)],
+            risk_feeds=[RiskFeed(source=name, checked_at=f.checked_at, error=f.error)
+                        for name, f in risk_monitor.feeds.items()],
+        ),
     )
 
 

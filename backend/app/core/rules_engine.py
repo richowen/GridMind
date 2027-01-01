@@ -41,6 +41,7 @@ class RulesEngine:
         temp_targets=None,
         smart_rules=None,
         vpp_event_active: bool = False,
+        grid_down: bool = False,
     ) -> ImmersionDecision:
         """Evaluate rules in priority order. Returns first matching decision."""
 
@@ -52,6 +53,15 @@ class RulesEngine:
                 action=active_override.desired_state,
                 source="manual_override",
                 reason=f"Manual override active ({remaining}min remaining)",
+            )
+
+        # PRIORITY 1a: Grid outage guard — heaters would drain the battery and could
+        # overload the inverter. Only an override set during the power cut beats it.
+        if grid_down:
+            return ImmersionDecision(
+                action=False,
+                source="grid_outage",
+                reason="Immersion off while the grid is down",
             )
 
         # PRIORITY 1b: VPP Guard (if enabled, overrides everything except manual override)

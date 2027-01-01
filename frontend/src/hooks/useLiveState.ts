@@ -16,6 +16,7 @@ const INITIAL_STATE: LiveState = {
   decision_reason: null,
   live_charge_rate_kw: null,
   vpp_event: null,
+  backup: null,
   last_updated: null,
 }
 

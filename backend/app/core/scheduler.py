@@ -20,6 +20,9 @@ from app.core.settings_cache import get_setting_int
 
 logger = logging.getLogger(__name__)
 
+# The warning behind the last "reserve raised" alert, or None when it isn't raised.
+_announced_risk = None
+
 # Most recent optimizer run as (naive UTC time, OptimizationOutput). In memory only:
 # None after a restart until the first cycle completes. Read by GET /agent/plan.
 last_optimization = None
@@ -140,6 +143,9 @@ def _build_scheduler() -> AsyncIOScheduler:
     sched.add_job(optimization_loop, "interval", minutes=opt_interval, id="optimization_loop")
     sched.add_job(price_refresh, "interval", minutes=price_interval, id="price_refresh")
     sched.add_job(immersion_evaluation, "interval", minutes=1, id="immersion_evaluation")
+    # Runs at once on startup too, so a restart doesn't drop a warning for 15 minutes.
+    sched.add_job(risk_refresh, "interval", minutes=15, id="risk_refresh",
+                  next_run_time=datetime.now(timezone.utc), misfire_grace_time=600)
     return sched
 
 
@@ -149,7 +155,7 @@ async def optimization_loop():
     vpp_event = None
     now = utcnow()
     try:
-        from app.core.optimizer import OptimizationInput, run_optimization
+        from app.core.optimizer import OptimizationInput, OptimizationOutput, run_optimization
         from app.core.action_executor import action_executor
         from app.core.settings_cache import get_setting
         from app.database import SessionLocal
@@ -251,6 +257,10 @@ async def optimization_loop():
                 db, now, price_periods, get_setting_float("assumed_load_kw", 2.0)
             )
 
+            from app.core.backup_reserve import backup_payload, current_target
+            from app.core.grid_monitor import grid_monitor
+            reserve = current_target(now)
+
             inp = OptimizationInput(
                 battery_soc=soc,
                 solar_power_kw=solar or 0.0,
@@ -264,13 +274,28 @@ async def optimization_loop():
                 calibration_due=is_calibration_due(
                     db, now, get_setting_int("battery_calibration_interval_days", 14)
                 ),
+                reserve_percent=reserve.percent if reserve else None,
+                reserve_by=reserve.reserve_by if reserve else None,
             )
 
             result = await run_optimization(inp)
-            last_optimization = (utcnow(), result)
 
-            # Apply to HA — pass db so action logs share this session
-            await action_executor.apply_battery(result, db=db)
+            if grid_monitor.outage_since is not None:
+                # Running on battery: there is nothing to charge from or sell to, so
+                # send the inverter nothing and keep the whole battery for the house.
+                result = OptimizationOutput(
+                    recommended_mode=battery_mode or "Self Use",
+                    recommended_discharge_current=0,
+                    decision_reason="Grid is down: leaving the inverter alone",
+                    optimization_status="grid_down",
+                    objective_value=None,
+                    optimization_time_ms=0,
+                )
+            else:
+                # Apply to HA — pass db so action logs share this session
+                await action_executor.apply_reserve(reserve, db)
+                await action_executor.apply_battery(result, db=db)
+            last_optimization = (utcnow(), result)
 
             # Compute next scheduled run time for next_action_time field
             opt_interval_min = get_setting_int("optimization_interval_minutes", 5)
@@ -334,6 +359,7 @@ async def optimization_loop():
                 "decision_reason": result.decision_reason,
                 "live_charge_rate_kw": live_charge_rate,
                 "vpp_event": _build_vpp_event_payload(vpp_event, now),
+                "backup": backup_payload(now),
                 "last_updated": utcnow().isoformat() + "Z",
             },
         })
@@ -403,6 +429,28 @@ async def price_refresh():
         logger.error(f"price_refresh failed: {e}", exc_info=True)
 
 
+async def risk_refresh():
+    """Every 15min: check storm warnings and power cuts, and say when the reserve changes level."""
+    global _announced_risk
+    try:
+        from app.core.backup_reserve import current_target, risk_monitor
+        from app.services.discord import send_discord_alert
+
+        now = utcnow()
+        await risk_monitor.refresh(now)
+        target = current_target(now)
+        risk = target.risk if target else None
+        if (risk is None) != (_announced_risk is None):
+            if risk:
+                await send_discord_alert(
+                    f"GridMind: raising the battery reserve to {target.percent}%. {risk.title}. {risk.url}")
+            elif target:
+                await send_discord_alert(f"GridMind: battery reserve back to {target.percent}%.")
+            _announced_risk = risk
+    except Exception as e:
+        logger.error(f"risk_refresh failed: {e}", exc_info=True)
+
+
 async def immersion_evaluation():
     """Every 1min: evaluate immersion rules for each enabled device and apply decisions.
 
@@ -430,6 +478,13 @@ async def immersion_evaluation():
             devices = db.query(ImmersionDevice).filter(ImmersionDevice.is_enabled == True).all()
             # DB stores naive UTC datetimes — use utcnow() (naive) for comparisons
             now = utcnow()
+
+            # Spot a power cut first, so immersions are turned off in this same pass
+            from app.core.grid_monitor import grid_monitor
+            try:
+                await grid_monitor.check(now, db)
+            except Exception as e:
+                logger.error(f"grid check failed: {e}", exc_info=True)
 
             # Get current price
             current_price_row = (
@@ -587,6 +642,7 @@ async def immersion_evaluation():
                     temp_targets=device.temp_targets,
                     smart_rules=device.smart_rules,
                     vpp_event_active=vpp_event_active,
+                    grid_down=grid_monitor.outage_since is not None,
                 )
 
                 await action_executor.apply_immersion(device, decision, db=db)

@@ -161,6 +161,21 @@ class HomeAssistantClient:
             logger.error(f"HA set_discharge_current({amps}) failed: {e}")
             return False
 
+    async def set_number(self, entity_id: str, value: float) -> bool:
+        """Set a number entity, such as the inverter's on-grid minimum battery level."""
+        try:
+            client = self._get_client()
+            resp = await client.post(
+                f"{self._base_url()}/api/services/number/set_value",
+                headers=self._headers(),
+                json={"entity_id": entity_id, "value": str(value)},
+            )
+            resp.raise_for_status()
+            return True
+        except Exception as e:
+            logger.error(f"HA set_number({entity_id}, {value}) failed: {e}")
+            return False
+
     async def set_switch(self, entity_id: str, state: bool) -> bool:
         """Turn a switch on or off."""
         service = "turn_on" if state else "turn_off"

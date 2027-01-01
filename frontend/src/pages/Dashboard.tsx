@@ -11,6 +11,7 @@ import PriceCard from '@/components/dashboard/PriceCard'
 import ModeCard from '@/components/dashboard/ModeCard'
 import PriceList from '@/components/prices/PriceList'
 import RecentDecisions from '@/components/dashboard/RecentDecisions'
+import BackupBanner from '@/components/dashboard/BackupBanner'
 import VppEventBanner from '@/components/dashboard/VppEventBanner'
 
 export default function Dashboard() {
@@ -30,6 +31,7 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
+      {state.backup && <BackupBanner backup={state.backup} />}
       {state.vpp_event && <VppEventBanner event={state.vpp_event} />}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">

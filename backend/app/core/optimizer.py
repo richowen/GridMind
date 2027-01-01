@@ -60,6 +60,10 @@ class OptimizationInput:
     # Expected house load (kW) per price period, learned from history (see
     # core/load_profile.py). None or shorter than prices → assumed_load_kw.
     load_profile: Optional[List[float]] = field(default=None)
+    # Backup reserve (see core/backup_reserve.py): hold at least this much battery, and
+    # reach it by reserve_by (naive UTC) if that is set.
+    reserve_percent: Optional[float] = field(default=None)
+    reserve_by: Optional[datetime] = field(default=None)
 
 
 @dataclass
@@ -111,6 +115,13 @@ def soc_floor_kwh(t: int, initial_soc_kwh: float, min_soc_kwh: float) -> float:
     progress = min(t / SOC_FLOOR_RAMP_PERIODS, 1.0)
     return initial_soc_kwh + (min_soc_kwh - initial_soc_kwh) * progress
 
+
+# Long runs of equal prices below the export price can keep the solver busy for many
+# minutes proving a plan it already has is the best. Stop and use the best plan found.
+SOLVER_TIME_LIMIT_SECONDS = 20
+
+# A raised reserve is treated as met within this many percent of its level.
+RESERVE_TOLERANCE_PERCENT = 3.0
 
 # Tie-break (pence per kWh per period of delay) nudging charging earlier when
 # prices are equal, e.g. inside Go's flat off-peak window. The LP ignores the
@@ -221,6 +232,8 @@ class BatteryOptimizer:
         efficiency          = get_setting_float("battery_efficiency", 0.95)
         min_soc             = get_setting_int("battery_min_soc", 10) / 100.0
         max_soc             = get_setting_int("battery_max_soc", 100) / 100.0
+        if inp.reserve_percent is not None:
+            min_soc = min(max(min_soc, inp.reserve_percent / 100.0), max_soc)
         grid_import_limit   = get_setting_float("grid_import_limit_kw", 15.0)
         grid_export_limit   = get_setting_float("grid_export_limit_kw", 5.0)
         # FIX (1): Fixed SEG export price (not % of import price)
@@ -414,8 +427,29 @@ class BatteryOptimizer:
         if vpp_precharge_target_idx is not None and vpp_precharge_required_soc is not None:
             prob += soc[vpp_precharge_target_idx] >= vpp_precharge_required_soc
 
+        # Backup reserve needed by a set time (a storm or planned power cut). The normal
+        # floor only ramps, and a falling price could put the charge off until too late.
+        # Ignores a small shortfall, so BMS dips don't buy power at any price.
+        reserve_deadline_active = (
+            inp.reserve_by is not None
+            and inp.battery_soc < min_soc * 100 - RESERVE_TOLERANCE_PERCENT
+        )
+        if reserve_deadline_active:
+            reserve_idx = max(
+                (t for t, p in enumerate(periods) if p.valid_to <= inp.reserve_by), default=0
+            )
+            # Never ask for more than can be charged by then, after running the house.
+            reachable = initial_soc
+            for t in range(reserve_idx + 1):
+                spare_kw = min(
+                    period0_max_charge_kw if t == 0 else max_charge_kw,
+                    grid_import_limit + _solar_for_period(t) - _load_for_period(t),
+                )
+                reachable += 0.5 * (spare_kw * efficiency if spare_kw > 0 else spare_kw / efficiency)
+            prob += soc[reserve_idx] >= min(min_soc * battery_capacity, reachable * 0.999)
+
         # ── Solve ─────────────────────────────────────────────────────────────
-        prob.solve(pulp.PULP_CBC_CMD(msg=0))
+        prob.solve(pulp.PULP_CBC_CMD(msg=0, timeLimit=SOLVER_TIME_LIMIT_SECONDS))
 
         status = pulp.LpStatus[prob.status]
         if status != "Optimal":
@@ -447,7 +481,12 @@ class BatteryOptimizer:
             force_charge_threshold_kw if inp.current_mode == "Force Charge" else force_charge_entry_kw
         ):
             mode = "Force Charge"
-            if vpp_precharge_active:
+            if reserve_deadline_active:
+                reason = (
+                    f"LP optimal: charging {charge_0:.2f} kW at {period_prices[0]:.1f}p "
+                    f"— raising the backup reserve to {min_soc * 100:.0f}%"
+                )
+            elif vpp_precharge_active:
                 reason = (
                     f"LP optimal: charging {charge_0:.2f} kW at {period_prices[0]:.1f}p "
                     f"— pre-charging for upcoming VPP export event"

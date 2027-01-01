@@ -33,7 +33,7 @@ class BatteryState(UTCModel):
     bms_max_charge_kw: Reading = Field(description="Charge limit allowed by the battery right now, not actual charging power")
     capacity_kwh: float
     stored_kwh: Optional[float] = Field(None, description="soc_percent x capacity_kwh, including energy below the minimum")
-    planning_min_soc_percent: float = Field(description="Lowest level GridMind plans to. It is not sent to the inverter")
+    planning_min_soc_percent: float = Field(description="Lowest level GridMind plans to when no backup reserve is held. It is not sent to the inverter")
     planning_max_soc_percent: float
     max_charge_kw: float
     max_discharge_kw: float
@@ -108,6 +108,34 @@ class VppEvent(UTCModel):
     is_active: bool
 
 
+class BackupRisk(UTCModel):
+    source: Literal["met_office", "power_cut"]
+    title: str
+    start: datetime
+    end: datetime
+    url: str
+
+
+class RiskFeed(UTCModel):
+    source: Literal["met_office", "power_cut"]
+    checked_at: Optional[datetime] = Field(None, description="Last successful check. Null if none has worked since GridMind started")
+    error: Optional[str] = Field(None, description="Why the latest check failed. Null if it worked")
+
+
+class BackupState(UTCModel):
+    """Readiness for a power cut."""
+    grid: Literal["up", "down", "unknown"] = Field(description="From the inverter's own state")
+    outage_since: Optional[datetime] = Field(None, description="Set only while GridMind is responding to a power cut")
+    reserve_percent: Optional[int] = Field(None, description="Battery level being held back now. Null if the reserve is switched off")
+    reserve_reason: Optional[str] = None
+    is_raised: bool = Field(False, description="True while a storm warning or power cut has raised the reserve")
+    inverter_min_soc_on_grid_percent: Reading
+    inverter_min_soc_off_grid_percent: Reading
+    usable_kwh: Optional[float] = Field(None, description="Energy available in a power cut: stored energy above the off-grid minimum")
+    risks: List[BackupRisk] = Field([], description="Known warnings, soonest first, including ones too far off to raise the reserve yet")
+    risk_feeds: List[RiskFeed] = Field([], description="Sources being checked. Empty = no warnings are being looked for")
+
+
 class AgentState(UTCModel):
     generated_at: datetime
     local_time: str = Field(description="Europe/London time, with UTC offset")
@@ -121,6 +149,7 @@ class AgentState(UTCModel):
     decision: DecisionState
     immersions: List[ImmersionState]
     vpp_event: Optional[VppEvent] = None
+    backup: BackupState
 
 
 class PlanPeriodOut(UTCModel):

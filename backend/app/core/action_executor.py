@@ -92,6 +92,46 @@ class ActionExecutor:
                     db=db,
                 )
 
+    async def apply_reserve(self, target, db: Session) -> None:
+        """Set the inverter's on-grid minimum to the backup reserve.
+
+        When the reserve is switched off (target is None), put the minimum back to
+        battery_min_soc once, and only if GridMind was the last to raise it.
+        """
+        from app.core.settings_cache import get_setting, get_setting_float
+
+        entity_id = get_setting("ha_entity_min_soc_on_grid", "number.foxinverter_min_soc_on_grid")
+        if target is not None:
+            wanted, reason = target.percent, target.reason
+        else:
+            wanted, reason = round(get_setting_float("battery_min_soc", 10)), "Backup reserve switched off"
+            last = (
+                db.query(SystemAction)
+                .filter(SystemAction.action_type == "backup_reserve", SystemAction.success == True)  # noqa: E712
+                .order_by(SystemAction.timestamp.desc(), SystemAction.id.desc())
+                .first()
+            )
+            if last is None or last.new_value == str(wanted):
+                return
+
+        current = await ha_client.get_state_float(entity_id)
+        if current is None:
+            logger.warning(f"Backup reserve: {entity_id} is unavailable, trying again next cycle")
+            return
+        if target is not None and round(current) == wanted:
+            return
+        success = await ha_client.set_number(entity_id, wanted)
+        _log_action("backup_reserve", entity_id, str(round(current)), str(wanted),
+                    "backup_reserve", reason, success, db=db)
+        logger.info(f"Inverter on-grid minimum: {current:.0f}% → {wanted}% ({reason})")
+
+    async def switch_load(self, entity_id: str, state: bool, reason: str, db: Session) -> bool:
+        """Turn a load off for a power cut, or back on after it. Returns whether it worked."""
+        success = await ha_client.set_switch(entity_id, state)
+        _log_action("load_shed", entity_id, "off" if state else "on", "on" if state else "off",
+                    "grid_outage", reason, success, db=db)
+        return success
+
     async def apply_immersion(self, device, decision: ImmersionDecision, db: Optional[Session] = None) -> None:
         """Apply immersion decision to HA. Only acts if state changes.
 

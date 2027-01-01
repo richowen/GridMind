@@ -65,6 +65,30 @@ To require a password, set the **API Key (password)** variable on the backend co
 
 This is a single shared password intended for a home network. It is not a substitute for HTTPS if you expose GridMind to the internet.
 
+## Power cut backup
+
+For homes wired so the battery runs the house when the grid fails. Everything here is **off** until you switch it on
+in Settings → **Power Cut Backup**.
+
+| Feature | What it does |
+|---|---|
+| **Reserve** | Holds back a share of the battery (30% by default). GridMind plans around it and sets it as the inverter's on-grid minimum, so the battery can't drain past it in Self Use. Switching it off puts the minimum back to `battery_min_soc`. |
+| **Risk warnings** | Raises the reserve (to 50% by default) from 12 hours before a Met Office warning or planned power cut starts until it ends. Checked every 15 minutes. |
+| **Power cut response** | When the inverter reports it is off grid, turns off the immersions and any switches you list, and sends the inverter no commands. Switches it turned off come back on once the grid has been up for 5 minutes. Anything you turn back on during the cut stays on. |
+
+Good to know:
+
+- The inverter has a second minimum for when the grid is down (`number.foxinverter_min_soc`). The battery stops there in a
+  power cut, so the energy you get is the reserve minus that level. GridMind reads it but never changes it.
+- A power cut is noticed within about a minute, so a load bigger than the inverter can supply may trip it first.
+- Risk warnings need a Met Office region, and a postcode for power cuts. The power cut list covers National Grid Electricity
+  Distribution only (Midlands, South Wales, South West). Both feeds are downloaded whole and matched on your server, so your
+  area and postcode are never sent anywhere.
+- If a feed can't be read, the dashboard and the agent API say so, and warnings already known stay in force until they end.
+- With a Discord webhook set, you get a message when the reserve is raised or lowered and when the grid fails or returns.
+
+Contains Met Office warnings (© Crown copyright) and is supported by NGED Open Data.
+
 ## API for AI agents
 
 `GET /api/v1/agent` describes three read-only endpoints made for AI agents and scripts: current state, the battery
