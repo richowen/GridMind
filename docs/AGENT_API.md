@@ -32,6 +32,9 @@ These addresses only work on the home network. Don't expose GridMind to the inte
 - `null` means not known, never zero.
 - Each reading in `/state` has a `source`. `live` was read from Home Assistant for that request. `last_record` is the
   last value GridMind stored, at the time in `as_of`. `unavailable` means there is neither.
+- The solar forecasts are Solcast's own. `solar.forecast_correction` is what GridMind multiplies them by when it plans,
+  so `solar_kw` in `/plan` is already corrected. It is last week's solar divided by last week's forecast, between 0.1
+  and 1.5, and 1 while there is too little history.
 - `warnings` lists problems such as paused automation, an old decision, a missing price or an inverter mode that
   doesn't match GridMind's choice. An empty list means none were found.
 - Only the first period of the plan is acted on. GridMind plans again every few minutes, so the rest can change.
