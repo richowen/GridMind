@@ -3,14 +3,14 @@
 Every feature here is off until it is switched on in Settings, so upgrading changes nothing.
 
 Revision ID: 020
-Revises: 019
+Revises: 021
 Create Date: 2027-01-01
 """
 
 from alembic import op
 
 revision = "020"
-down_revision = "019"
+down_revision = "021"
 branch_labels = None
 depends_on = None
 
