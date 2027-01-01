@@ -7,6 +7,7 @@ To add a section to /agent/state, add a field to AgentState and fill it in get_s
 
 import asyncio
 import logging
+import math
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Literal, Optional
@@ -24,8 +25,8 @@ from app.models.optimization import OptimizationResult, SystemState
 from app.models.overrides import ManualOverride
 from app.models.prices import ElectricityPrice
 from app.schemas.agent import (
-    AgentHistory, AgentPlan, AgentState, BatteryState, DecisionState, ImmersionOverride,
-    ImmersionState, PlanPeriodOut, PriceSlot, PriceState, Reading, SolarState, VppEvent, AgentWarning,
+    AgentHistory, AgentPlan, AgentState, BatteryState, DecisionState, EnergyToday,
+    ImmersionOverride, ImmersionState, PlanPeriodOut, PowerState, PriceSlot, PriceState, Reading, SolarState, VppEvent, AgentWarning,
 )
 from app.utils import LOCAL_TZ, utcnow
 
@@ -34,6 +35,23 @@ router = APIRouter(prefix="/agent", tags=["agent"])
 
 LIVE_READ_TIMEOUT_SECONDS = 5
 MAX_HISTORY_BUCKETS = 1000
+# Fox inverter sensors that only this API reads. Power is in kW, energy in kWh since midnight.
+# A system_settings row called "ha_entity_<name>" overrides the entity, if one exists.
+POWER_ENTITIES = {
+    "grid_import_kw": ("grid_import_power", "sensor.foxinverter_grid_consumption"),
+    "grid_export_kw": ("grid_export_power", "sensor.foxinverter_feed_in"),
+    "battery_charge_kw": ("battery_charge_power", "sensor.foxinverter_battery_charge"),
+    "battery_discharge_kw": ("battery_discharge_power", "sensor.foxinverter_battery_discharge"),
+    "house_kw": ("load_power", "sensor.foxinverter_load_power"),
+}
+ENERGY_TODAY_ENTITIES = {
+    "grid_import_kwh": ("grid_import_energy_today", "sensor.foxinverter_grid_consumption_energy_today"),
+    "grid_export_kwh": ("grid_export_energy_today", "sensor.foxinverter_feed_in_energy_today"),
+    "battery_charge_kwh": ("battery_charge_energy_today", "sensor.foxinverter_battery_charge_today"),
+    "battery_discharge_kwh": ("battery_discharge_energy_today", "sensor.foxinverter_battery_discharge_today"),
+    "solar_kwh": ("solar_energy_today", "sensor.foxinverter_solar_energy_today"),
+    "house_kwh": ("load_energy_today", "sensor.foxinverter_load_energy_today"),
+}
 _BUCKET_HOURS = {"half_hour": 0.5, "hour": 1, "day": 24}
 
 
@@ -45,7 +63,7 @@ def describe():
         "purpose": "Controls a home battery and immersion heaters using solar and electricity prices.",
         "read_only": True,
         "endpoints": {
-            "/api/v1/agent/state": "Everything about now: battery, solar, prices, latest decision, immersions, warnings.",
+            "/api/v1/agent/state": "Everything about now: battery, solar, grid and house power, prices, latest decision, immersions, warnings.",
             "/api/v1/agent/plan": "The optimizer's latest plan for each half hour ahead.",
             "/api/v1/agent/history": "Summaries of the past. Parameters: hours (1-2160), resolution (half_hour, hour, day).",
             "/api/v1/history/actions": "Every command sent to Home Assistant. Parameters: hours, action_type, limit.",
@@ -61,7 +79,8 @@ def describe():
             "Check warnings in /agent/state before relying on the data.",
         ],
         "limits": [
-            "GridMind does not read actual battery, house or grid power, so live import and export are not available.",
+            "power and energy_today are live only. house_kw is unavailable during Force Charge, when the sensor is wrong.",
+            "History has no grid or battery power, because GridMind does not store it.",
             "planning_min_soc_percent limits GridMind's plan only. The inverter has its own minimum.",
             "load_kwh reads low while the inverter is in Force Charge.",
         ],
@@ -74,6 +93,8 @@ async def _live(coro):
         value = await asyncio.wait_for(coro, LIVE_READ_TIMEOUT_SECONDS)
     except Exception as e:
         logger.warning(f"agent state: live read failed: {e!r}")
+        return None
+    if isinstance(value, float) and not math.isfinite(value):
         return None
     return None if value in ("unavailable", "unknown", "") else value
 
@@ -109,13 +130,17 @@ async def get_state(db: Session = Depends(get_db)):
     async def none():
         return None
 
+    entity_reads = [
+        _live(ha_client.get_state_float(get_setting(f"ha_entity_{name}", default) or default))
+        for name, default in (*POWER_ENTITIES.values(), *ENERGY_TODAY_ENTITIES.values())
+    ]
     device_reads = []
     for d in devices:
         device_reads.append(_live(ha_client.get_switch_state(d.switch_entity_id)))
         device_reads.append(_live(
             ha_client.get_temperature(d.temp_sensor_entity_id) if d.temp_sensor_entity_id else none()
         ))
-    soc, mode, solar, forecast_today, forecast_1hr, amps, volts, vpp, *device_values = await asyncio.gather(
+    soc, mode, solar, forecast_today, forecast_1hr, amps, volts, vpp, *rest = await asyncio.gather(
         _live(ha_client.get_battery_soc()),
         _live(ha_client.get_battery_mode()),
         _live(ha_client.get_solar_power()),
@@ -124,8 +149,11 @@ async def get_state(db: Session = Depends(get_db)):
         _live(ha_client.get_charge_rate_amps()),
         _live(ha_client.get_battery_voltage()),
         _live(axle_client.get_active_event()),
+        *entity_reads,
         *device_reads,
     )
+    entity_values, device_values = rest[:len(entity_reads)], rest[len(entity_reads):]
+    extra = dict(zip((*POWER_ENTITIES, *ENERGY_TODAY_ENTITIES), entity_values))
 
     now = utcnow()
     stored = db.query(SystemState).order_by(SystemState.timestamp.desc()).first()
@@ -153,6 +181,10 @@ async def get_state(db: Session = Depends(get_db)):
     soc_reading = reading(soc, "battery_soc")
     mode_reading = reading(mode, "battery_mode")
     automation = _automation_status()
+    # The inverter's house power sensor is wrong, often negative, during Force Charge.
+    house_kw = extra["house_kw"]
+    if house_kw is not None and (house_kw < 0 or mode_reading.value == "Force Charge"):
+        extra["house_kw"] = None
 
     # ── Warnings ──────────────────────────────────────────────────────────────
     warnings = []
@@ -214,6 +246,8 @@ async def get_state(db: Session = Depends(get_db)):
             max_charge_kw=get_setting_float("battery_max_charge_kw", 10.5),
             max_discharge_kw=get_setting_float("battery_max_discharge_kw", 5.0),
         ),
+        power=PowerState(**{k: _reading(extra[k], now) for k in POWER_ENTITIES}),
+        energy_today=EnergyToday(**{k: _reading(extra[k], now) for k in ENERGY_TODAY_ENTITIES}),
         solar=SolarState(
             power_kw=reading(solar, "solar_power_kw"),
             forecast_remaining_today_kwh=reading(forecast_today, "solar_forecast_today_kwh"),

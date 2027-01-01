@@ -5,7 +5,7 @@ Read-only endpoints that give an AI agent or script a complete, honest picture o
 | Endpoint | What it returns |
 |---|---|
 | `GET /api/v1/agent` | A short description of everything below, for the agent to read first |
-| `GET /api/v1/agent/state` | Battery, solar, prices, latest decision, immersions, Axle event and warnings, in one call |
+| `GET /api/v1/agent/state` | Battery, solar, grid and house power, today's energy totals, prices, latest decision, immersions, Axle event and warnings, in one call |
 | `GET /api/v1/agent/plan` | The optimizer's latest plan: charge, discharge, import, export and battery level per half hour |
 | `GET /api/v1/agent/history?hours=168&resolution=day` | Past battery, solar, load, price and mode, by `half_hour`, `hour` or `day`, up to 90 days |
 
@@ -39,7 +39,11 @@ These addresses only work on the home network. Don't expose GridMind to the inte
 
 ## Limits
 
-- GridMind doesn't read actual battery, house or grid power, so live import and export aren't available.
+- Grid, battery and house power and today's totals are live only. GridMind doesn't store them, so `/history` doesn't
+  have them.
+- `house_kw` is unavailable during Force Charge, because the inverter's sensor is wrong in that mode.
+- The power and energy sensors are named for the Fox inverter integration in `backend/app/routers/agent.py`. They
+  can't be changed in Settings yet.
 - `planning_min_soc_percent` limits GridMind's plan. It isn't sent to the inverter, which has its own minimum.
 - `load_kwh` comes from the inverter's counter, which reads low during Force Charge.
 - `solar_kwh` is estimated from readings about 5 minutes apart. Gaps over 15 minutes are left out, so compare

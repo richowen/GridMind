@@ -39,6 +39,25 @@ class BatteryState(UTCModel):
     max_discharge_kw: float
 
 
+class PowerState(UTCModel):
+    """Actual power flows now. Live only: GridMind doesn't store these."""
+    grid_import_kw: Reading
+    grid_export_kw: Reading
+    battery_charge_kw: Reading
+    battery_discharge_kw: Reading
+    house_kw: Reading = Field(description="Unavailable in Force Charge, when the inverter's house reading is wrong")
+
+
+class EnergyToday(UTCModel):
+    """The inverter's own counters since midnight. Live only."""
+    grid_import_kwh: Reading
+    grid_export_kwh: Reading
+    battery_charge_kwh: Reading
+    battery_discharge_kwh: Reading
+    solar_kwh: Reading
+    house_kwh: Reading = Field(description="Reads low on days with Force Charge")
+
+
 class SolarState(UTCModel):
     power_kw: Reading
     forecast_remaining_today_kwh: Reading
@@ -95,6 +114,8 @@ class AgentState(UTCModel):
     automation: Literal["running", "paused", "stopped"]
     warnings: List[AgentWarning] = Field(description="Problems that affect how far to trust this data. Empty = none found")
     battery: BatteryState
+    power: PowerState
+    energy_today: EnergyToday
     solar: SolarState
     prices: PriceState
     decision: DecisionState

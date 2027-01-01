@@ -54,6 +54,10 @@ def ha(monkeypatch):
     for name in (*LIVE, "get_switch_state", "get_temperature"):
         monkeypatch.setattr(ha_client, name, fake(name))
 
+    async def read_entity(entity_id):
+        return values.get(entity_id)
+    monkeypatch.setattr(ha_client, "get_state_float", read_entity)
+
     async def no_event():
         return None
     monkeypatch.setattr(axle_client, "get_active_event", no_event)
@@ -103,6 +107,26 @@ def test_state_healthy(client, db):
     assert body["decision"]["reason"] == "because"
     for stamp in (body["generated_at"], body["decision"]["decided_at"], body["prices"]["current"]["valid_from"]):
         assert stamp.endswith("Z")
+
+
+def test_state_power_flows(client, db, ha):
+    add_healthy_data(db)
+    ha.update({
+        "sensor.foxinverter_grid_consumption": 2.5, "sensor.foxinverter_feed_in": 0.0,
+        "sensor.foxinverter_load_power": 1.8, "sensor.foxinverter_feed_in_energy_today": 4.2,
+    })
+    body = client.get("/api/v1/agent/state").json()
+    assert body["power"]["grid_import_kw"]["value"] == 2.5
+    assert (body["power"]["grid_export_kw"]["value"], body["power"]["grid_export_kw"]["source"]) == (0, "live")
+    assert body["power"]["house_kw"]["value"] == 1.8
+    assert body["power"]["battery_charge_kw"]["source"] == "unavailable"  # dropped out: unknown, not 0
+    assert body["energy_today"]["grid_export_kwh"]["value"] == 4.2
+
+
+@pytest.mark.parametrize("mode, load", [("Force Charge", 3.0), ("Self Use", -10.0)])
+def test_state_hides_wrong_house_power(client, db, ha, mode, load):
+    ha.update({"get_battery_mode": mode, "sensor.foxinverter_load_power": load})
+    assert client.get("/api/v1/agent/state").json()["power"]["house_kw"]["value"] is None
 
 
 def test_state_falls_back_to_last_record_and_says_so(client, db, ha):
