@@ -46,5 +46,7 @@ These addresses only work on the home network. Don't expose GridMind to the inte
   can't be changed in Settings yet.
 - `planning_min_soc_percent` limits GridMind's plan. It isn't sent to the inverter, which has its own minimum.
 - `load_kwh` comes from the inverter's counter, which reads low during Force Charge.
-- `solar_kwh` is estimated from readings about 5 minutes apart. Gaps over 15 minutes are left out, so compare
+- `solar_kwh` in `/history` is estimated from the inverter's solar power sensor, which can read lower than its solar
+  energy counter (`energy_today.solar_kwh` in `/state`). The gap is largest on dull days.
+- History comes from readings about 5 minutes apart. Gaps over 15 minutes are left out, so compare
   `minutes_measured` with the length of the bucket.

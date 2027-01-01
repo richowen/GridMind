@@ -75,3 +75,62 @@ def test_without_a_forecast_daylight_uses_solar_now():
 def test_all_dark_is_all_zero():
     prices = _prices_utc(start_hour=21, n=8)
     assert _build_solar_forecast_profile(prices, solar_now_kw=0.2, solar_forecast_remaining_kwh=0.1) == [0.0] * 8
+
+
+# ── Solcast's half-hourly forecast ────────────────────────────────────────────
+
+def test_solcast_half_hours_are_used_as_they_are():
+    prices = _prices_utc(start_hour=14, n=4, day=NEW_YEAR)
+    solcast = {NEW_YEAR + timedelta(hours=14): 0.9, NEW_YEAR + timedelta(hours=14.5): 0.4,
+               NEW_YEAR + timedelta(hours=15): 0.1, NEW_YEAR + timedelta(hours=15.5): 0.0}
+    profile = _build_solar_forecast_profile(
+        prices, solar_now_kw=5.0, solar_forecast_remaining_kwh=99.0, solcast_periods=solcast)
+    assert profile == [0.9, 0.4, 0.1, 0.0]
+
+
+def test_tomorrow_uses_its_own_forecast_or_repeats_today():
+    noon = NEW_YEAR + timedelta(hours=12)
+    prices = _prices_utc(start_hour=12, n=49, day=NEW_YEAR)
+    solcast = {noon: 1.0}
+    profile = _build_solar_forecast_profile(prices, 0.0, 1.0, solcast_periods=solcast)
+    assert (profile[0], profile[48]) == (1.0, 1.0)
+    solcast[noon + timedelta(days=1)] = 2.5
+    profile = _build_solar_forecast_profile(prices, 0.0, 1.0, solcast_periods=solcast)
+    assert (profile[0], profile[48]) == (1.0, 2.5)
+
+
+def _fake_entities(monkeypatch, entities):
+    from app.services.home_assistant import ha_client
+
+    async def get_entity(entity_id):
+        return entities.get(entity_id)
+    monkeypatch.setattr(ha_client, "get_entity", get_entity)
+    return ha_client
+
+
+async def test_reads_solcast_half_hours_as_utc(monkeypatch):
+    client = _fake_entities(monkeypatch, {
+        "sensor.solcast_pv_forecast_forecast_today": {"state": "20", "attributes": {"detailedForecast": [
+            {"period_start": "2026-06-21T12:00:00+01:00", "pv_estimate": 4.2, "pv_estimate10": 1.0},
+        ]}},
+        "sensor.solcast_pv_forecast_forecast_tomorrow": {"state": "unavailable", "attributes": {}},
+    })
+    assert await client.get_solar_forecast_periods() == {datetime(2026, 6, 21, 11): 4.2}
+
+
+async def test_solcast_unavailable_gives_nothing(monkeypatch):
+    client = _fake_entities(monkeypatch, {})
+    assert await client.get_solar_forecast_periods() == {}
+
+
+@pytest.mark.parametrize("entity, expected", [
+    ({"state": "1453", "attributes": {"unit_of_measurement": "W"}}, 1.453),
+    ({"state": "1.453", "attributes": {"unit_of_measurement": "kW"}}, 1.453),
+    ({"state": "unavailable", "attributes": {"unit_of_measurement": "W"}}, None),
+    (None, None),
+])
+async def test_next_hour_forecast_is_in_kw(monkeypatch, entity, expected):
+    import app.core.settings_cache as sc
+    monkeypatch.setitem(sc._cache, "ha_entity_solar_forecast_1hr", "sensor.next_hour")
+    client = _fake_entities(monkeypatch, {"sensor.next_hour": entity})
+    assert await client.get_solar_forecast_1hr() == expected

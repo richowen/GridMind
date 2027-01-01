@@ -8,7 +8,7 @@ Scheduler intervals are read from DB settings at startup:
 
 import logging
 from datetime import datetime, timezone, timedelta
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from app.utils import utcnow
 
@@ -40,13 +40,27 @@ def _build_solar_forecast_profile(
     prices,
     solar_now_kw: float,
     solar_forecast_remaining_kwh: Optional[float],
+    solcast_periods: Optional[Dict[datetime, float]] = None,
 ) -> List[float]:
     """Build a per-period solar forecast profile (kW per half-hour slot).
 
-    The remaining-today forecast (kWh) is spread over the daylight slots, following the
-    sun: nothing between sunset and sunrise, most around midday. The total always equals
-    the forecast. Without a forecast, solar_now_kw is assumed for every daylight slot.
+    Uses Solcast's own half-hourly forecast (solcast_periods: naive UTC start -> kW). A
+    slot Solcast doesn't cover, such as tomorrow when only today could be read, takes the
+    figure for the same time the day before.
+
+    Without Solcast's half hours, the remaining-today forecast (kWh) is spread over the
+    daylight slots, following the sun: nothing between sunset and sunrise, most around
+    midday, adding up to the forecast. Without that either, solar_now_kw is assumed for
+    every daylight slot.
     """
+    if solcast_periods:
+        return [
+            solcast_periods.get(
+                p.valid_from, solcast_periods.get(p.valid_from - timedelta(days=1), 0.0)
+            )
+            for p in prices
+        ]
+
     strengths = [sun_strength(p.valid_from + (p.valid_to - p.valid_from) / 2) for p in prices]
 
     if solar_forecast_remaining_kwh is None or solar_forecast_remaining_kwh <= 0:
@@ -134,6 +148,7 @@ async def optimization_loop():
         solar = await ha_client.get_solar_power()
         solar_forecast_today = await ha_client.get_solar_forecast_today()
         solar_forecast_1hr = await ha_client.get_solar_forecast_1hr()
+        solcast_periods = await ha_client.get_solar_forecast_periods()
         battery_mode = await ha_client.get_battery_mode()
         # Note 1: live BMS charge rate for LP upper-bound cap
         # BMS charge rate is in amps — convert to kW using live battery voltage
@@ -209,11 +224,12 @@ async def optimization_loop():
                     )
                 )
 
-            # Build per-period solar forecast profile from remaining-today kWh
+            # Build per-period solar forecast profile, from Solcast's half hours if available
             solar_profile = _build_solar_forecast_profile(
                 prices=price_periods,
                 solar_now_kw=solar or 0.0,
                 solar_forecast_remaining_kwh=solar_forecast_today,
+                solcast_periods=solcast_periods,
             )
 
             from app.core.load_profile import load_profile_from_db
