@@ -27,6 +27,8 @@ INVERTER_MIN_PERCENT = 10   # The Fox setting accepts 10-100
 LEVEL_STEP_PERCENT = 5      # Move the inverter's minimum in steps, so it changes a few times a day
 SLOTS_PER_DAY = 48
 IDLE_KW = 0.1               # Planned discharge below this counts as leaving the battery alone
+# Feeds are checked every 15 minutes. Say one isn't working once it has failed for this long.
+FEED_ERROR_AFTER = timedelta(hours=1)
 # Aim for this much more than usual use, because half of all evenings are busier than usual.
 BUSY_MARGIN = 1.3
 
@@ -83,6 +85,13 @@ class RiskMonitor:
     def windows(self, now: datetime) -> List[RiskWindow]:
         """Every known warning that hasn't ended, soonest first."""
         return sorted((w for f in self.feeds.values() for w in f.windows if w.end > now), key=lambda w: w.start)
+
+    def errors(self, now: datetime) -> Dict[str, str]:
+        """Feeds to report as not working: no successful check yet, or none for FEED_ERROR_AFTER."""
+        return {
+            name: f.error for name, f in self.feeds.items()
+            if f.error and (f.checked_at is None or now - f.checked_at >= FEED_ERROR_AFTER)
+        }
 
 
 risk_monitor = RiskMonitor()
@@ -201,7 +210,7 @@ def backup_payload(now: datetime) -> Optional[dict]:
 
     target = current_target(now)
     windows = risk_monitor.windows(now)
-    errors = {name: f.error for name, f in risk_monitor.feeds.items() if f.error}
+    errors = risk_monitor.errors(now)
     if target is None and not windows and not errors and grid_monitor.outage_since is None:
         return None
     return {

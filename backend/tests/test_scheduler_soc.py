@@ -1,5 +1,6 @@
 """optimization_loop must not act on the inverter when the SOC reading is missing."""
 from contextlib import ExitStack
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -81,3 +82,11 @@ async def test_optimization_loop_uses_load_profile_and_records_counter():
     added = [c.args[0] for c in session_local.return_value.add.call_args_list]
     states = [a for a in added if type(a).__name__ == "SystemState"]
     assert states and states[0].load_energy_today_kwh == 12.3
+
+
+def test_first_plan_comes_soon_after_a_restart_with_fresh_prices_and_warnings():
+    from app.core.scheduler import _build_scheduler
+
+    first = {job.id: job.next_run_time for job in _build_scheduler().get_jobs() if hasattr(job, "next_run_time")}
+    assert first["price_refresh"] == first["risk_refresh"]
+    assert first["optimization_loop"] - first["price_refresh"] == timedelta(seconds=30)

@@ -83,6 +83,24 @@ async def test_failed_check_keeps_known_warnings_and_reports_the_error(settings,
     assert br.current_target(NOW).percent == 50
 
 
+async def test_a_feed_is_only_reported_once_it_has_failed_for_an_hour(settings, monkeypatch):
+    settings.update({"risk_warnings_enabled": "true", "risk_met_office_region": "West Midlands"})
+    monkeypatch.setattr(br, "fetch_met_office", AsyncMock(return_value=[]))
+    await br.risk_monitor.refresh(NOW)
+    monkeypatch.setattr(br, "fetch_met_office", AsyncMock(side_effect=ValueError("broken")))
+    await br.risk_monitor.refresh(NOW + timedelta(minutes=45))
+    assert br.risk_monitor.errors(NOW + timedelta(minutes=45)) == {}
+    await br.risk_monitor.refresh(NOW + timedelta(minutes=60))
+    assert br.risk_monitor.errors(NOW + timedelta(minutes=60)) == {"met_office": "broken"}
+
+
+async def test_a_feed_that_has_never_worked_is_reported_at_once(settings, monkeypatch):
+    settings.update({"risk_warnings_enabled": "true", "risk_met_office_region": "West Midlands"})
+    monkeypatch.setattr(br, "fetch_met_office", AsyncMock(side_effect=ValueError("broken")))
+    await br.risk_monitor.refresh(NOW)
+    assert br.risk_monitor.errors(NOW) == {"met_office": "broken"}
+
+
 async def test_only_configured_feeds_are_checked(settings, monkeypatch):
     settings["risk_warnings_enabled"] = "true"
     met, cuts = AsyncMock(return_value=[]), AsyncMock(return_value=[])
