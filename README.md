@@ -28,6 +28,7 @@ Home Assistant :8123 (Fox inverter + immersions)
 ## Key Features
 
 - **LP Optimizer** — 24-48hr price lookahead, fixed SEG export price (not % of import)
+- **Solcast forecast** — half-hourly solar from the Home Assistant integration, scaled by how far out it has been in the last week
 - **Configurable load assumption** — constant kW value editable in Settings UI
 - **N immersion devices** — not fixed to 2; add any number via UI
 - **Temperature targets** — "ensure X°C by Y time" replaces fixed schedules

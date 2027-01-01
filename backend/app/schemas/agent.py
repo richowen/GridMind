@@ -62,6 +62,9 @@ class SolarState(UTCModel):
     power_kw: Reading
     forecast_remaining_today_kwh: Reading
     forecast_next_hour_kw: Reading
+    forecast_correction: float = Field(
+        description="GridMind multiplies Solcast's forecast by this when it plans, because of how far out Solcast "
+                    "has been in the last week. The forecasts here are Solcast's own, before the correction")
 
 
 class PriceSlot(UTCModel):

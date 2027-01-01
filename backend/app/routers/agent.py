@@ -22,6 +22,7 @@ from app.core.grid_monitor import grid_is_up, grid_monitor
 from app.core.history_summary import summarise
 from app.core.optimizer import RESERVE_TOLERANCE_PERCENT
 from app.core.settings_cache import get_setting, get_setting_float, get_setting_int
+from app.core.solar_correction import solar_correction_from_db
 from app.database import get_db
 from app.models.actions import SystemAction
 from app.models.immersion import ImmersionDevice
@@ -269,6 +270,7 @@ async def get_state(db: Session = Depends(get_db)):
             power_kw=reading(solar, "solar_power_kw"),
             forecast_remaining_today_kwh=reading(forecast_today, "solar_forecast_today_kwh"),
             forecast_next_hour_kw=reading(forecast_1hr, "solar_forecast_next_hour_kw"),
+            forecast_correction=round(solar_correction_from_db(db, now), 2),
         ),
         prices=PriceState(
             tariff=get_setting("octopus_tariff_type", "unknown"),

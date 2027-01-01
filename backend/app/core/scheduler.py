@@ -44,6 +44,7 @@ def _build_solar_forecast_profile(
     solar_now_kw: float,
     solar_forecast_remaining_kwh: Optional[float],
     solcast_periods: Optional[Dict[datetime, float]] = None,
+    correction: float = 1.0,
 ) -> List[float]:
     """Build a per-period solar forecast profile (kW per half-hour slot).
 
@@ -55,10 +56,12 @@ def _build_solar_forecast_profile(
     daylight slots, following the sun: nothing between sunset and sunrise, most around
     midday, adding up to the forecast. Without that either, solar_now_kw is assumed for
     every daylight slot.
+
+    Both of Solcast's forecasts are multiplied by correction: see core/solar_correction.py.
     """
     if solcast_periods:
         return [
-            solcast_periods.get(
+            correction * solcast_periods.get(
                 p.valid_from, solcast_periods.get(p.valid_from - timedelta(days=1), 0.0)
             )
             for p in prices
@@ -73,7 +76,7 @@ def _build_solar_forecast_profile(
     if total == 0:
         return [0.0] * len(strengths)
     # Each slot is 0.5 hr, so energy = sum(kW * 0.5)
-    scale = solar_forecast_remaining_kwh / (total * 0.5)
+    scale = correction * solar_forecast_remaining_kwh / (total * 0.5)
     return [s * scale for s in strengths]
 
 
@@ -231,11 +234,15 @@ async def optimization_loop():
                 )
 
             # Build per-period solar forecast profile, from Solcast's half hours if available
+            from app.core.solar_correction import solar_correction_from_db
+            solar_correction = solar_correction_from_db(db, now)
+            logger.info(f"Solcast's forecast is multiplied by {solar_correction:.2f} in this plan")
             solar_profile = _build_solar_forecast_profile(
                 prices=price_periods,
                 solar_now_kw=solar or 0.0,
                 solar_forecast_remaining_kwh=solar_forecast_today,
                 solcast_periods=solcast_periods,
+                correction=solar_correction,
             )
 
             from app.core.load_profile import load_profile_from_db
