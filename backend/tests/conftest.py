@@ -1,7 +1,7 @@
 """Shared fixtures for GridMind test suite."""
 import pytest
 from datetime import datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 
 def make_prices(n=48, base_pence=15.0, start_hour=0):
@@ -58,3 +58,12 @@ def mock_settings(monkeypatch):
     monkeypatch.setattr(sc, "_cache", dict(DEFAULTS))
     monkeypatch.setattr(sc, "_cache_time", float("inf"))
     return DEFAULTS
+
+
+@pytest.fixture(autouse=True)
+def no_open_meteo(monkeypatch):
+    """Tests never ask Open-Meteo for a forecast: by default there isn't one."""
+    from app.services.open_meteo import open_meteo
+    get_forecast = AsyncMock(return_value=None)
+    monkeypatch.setattr(open_meteo, "get_forecast", get_forecast)
+    return get_forecast

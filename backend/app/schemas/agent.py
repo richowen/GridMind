@@ -60,11 +60,14 @@ class EnergyToday(UTCModel):
 
 class SolarState(UTCModel):
     power_kw: Reading
-    forecast_remaining_today_kwh: Reading
-    forecast_next_hour_kw: Reading
+    planned_remaining_today_kwh: Optional[float] = Field(
+        None, description="Solar still to come today that GridMind plans with, after forecast_correction")
+    forecast_source: Literal["open_meteo", "solcast"] = Field(description="Whose forecast GridMind plans with now")
     forecast_correction: float = Field(
-        description="GridMind multiplies Solcast's forecast by this when it plans, because of how far out Solcast "
-                    "has been in the last week. The forecasts here are Solcast's own, before the correction")
+        description="GridMind multiplies that forecast by this when it plans, because of how far out it has been "
+                    "in the last week")
+    forecast_remaining_today_kwh: Reading = Field(description="Solcast's own figure, before any correction")
+    forecast_next_hour_kw: Reading = Field(description="Solcast's own figure, before any correction")
 
 
 class PriceSlot(UTCModel):

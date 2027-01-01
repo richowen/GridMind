@@ -6,7 +6,7 @@ settings change — to avoid opening a new TCP connection on every HA call."""
 
 import logging
 from datetime import datetime, timezone
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 import httpx
 
@@ -65,6 +65,13 @@ class HomeAssistantClient:
         except Exception as e:
             logger.warning(f"HA get_entity({entity_id}) failed: {e}")
             return None
+
+    async def get_location(self) -> Tuple[float, float]:
+        """Home Assistant's (latitude, longitude). Raises if it can't be read."""
+        resp = await self._get_client().get(f"{self._base_url()}/api/config", headers=self._headers())
+        resp.raise_for_status()
+        config = resp.json()
+        return config["latitude"], config["longitude"]
 
     async def get_state(self, entity_id: str) -> Optional[str]:
         """Return the state string for an entity, or None on error."""

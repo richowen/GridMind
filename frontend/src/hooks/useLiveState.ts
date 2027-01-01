@@ -9,6 +9,7 @@ const INITIAL_STATE: LiveState = {
   battery_mode: null,
   solar_power_kw: null,
   solar_forecast_today_kwh: null,
+  solar_forecast_source: null,
   solar_forecast_next_hour_kw: null,
   current_price_pence: null,
   price_classification: null,

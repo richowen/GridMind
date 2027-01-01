@@ -55,6 +55,7 @@ class SettingsBulkUpdate(BaseModel):
 class SettingsGrouped(BaseModel):
     """Settings grouped by category for the Settings page."""
     battery: List[SettingOut] = []
+    solar: List[SettingOut] = []
     ha: List[SettingOut] = []
     ha_entities: List[SettingOut] = []
     octopus: List[SettingOut] = []

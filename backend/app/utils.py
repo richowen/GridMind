@@ -1,6 +1,6 @@
 """Shared utility helpers for the GridMind backend."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
 # User-facing schedules (immersion time windows, temperature targets) are in UK
@@ -16,6 +16,11 @@ def utcnow() -> datetime:
     after constructing an aware datetime — the value is still correct UTC.
     """
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def local_date(utc_naive: datetime) -> date:
+    """Return the Europe/London date at a naive UTC time."""
+    return utc_naive.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).date()
 
 
 def local_now() -> datetime:

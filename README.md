@@ -28,7 +28,7 @@ Home Assistant :8123 (Fox inverter + immersions)
 ## Key Features
 
 - **LP Optimizer** — 24-48hr price lookahead, fixed SEG export price (not % of import)
-- **Solcast forecast** — half-hourly solar from the Home Assistant integration, scaled by how far out it has been in the last week
+- **Solar forecast** — from [Open-Meteo](https://open-meteo.com/), scaled by how far out it has been in the last week, with Solcast's Home Assistant integration as the backup. Open-Meteo is sent your Home Assistant location rounded to about 10 km, and the panels' tilt and direction. To send it nothing, choose Solcast in Settings → **Solar Forecast**
 - **Configurable load assumption** — constant kW value editable in Settings UI
 - **N immersion devices** — not fixed to 2; add any number via UI
 - **Temperature targets** — "ensure X°C by Y time" replaces fixed schedules

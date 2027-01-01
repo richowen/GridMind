@@ -102,7 +102,9 @@ def test_state_healthy(client, db):
     assert body["battery"]["bms_max_charge_kw"]["value"] == 5
     assert body["solar"]["power_kw"]["value"] == 0  # a real zero, not "unknown"
     assert body["solar"]["power_kw"]["source"] == "live"
+    assert body["solar"]["forecast_source"] == "solcast"  # the backup: these tests have no Open-Meteo
     assert body["solar"]["forecast_correction"] == 1.0  # no history to learn from yet
+    assert body["solar"]["planned_remaining_today_kwh"] == 3.0
     assert body["prices"]["current"]["import_pence_per_kwh"] == 12.5
     assert [s["import_pence_per_kwh"] for s in body["prices"]["upcoming"]] == [30]
     assert body["decision"]["reason"] == "because"

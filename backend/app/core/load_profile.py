@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from app.utils import LOCAL_TZ
+from app.utils import LOCAL_TZ, local_date
 
 # Intervals longer than this between two readings are skipped (missed cycles,
 # restarts) — the energy in them can't be placed in a slot reliably.
@@ -42,10 +42,6 @@ def _local_slot(utc_naive: datetime) -> int:
     return local.hour * 2 + local.minute // 30
 
 
-def _local_date(utc_naive: datetime):
-    return utc_naive.replace(tzinfo=timezone.utc).astimezone(LOCAL_TZ).date()
-
-
 def slot_averages(samples: List[LoadSample], min_days: int = 1) -> Dict[int, float]:
     """Average load (kW) per local half-hour slot, for slots seen on ≥ min_days days."""
     energy: Dict[int, float] = defaultdict(float)
@@ -65,7 +61,7 @@ def slot_averages(samples: List[LoadSample], min_days: int = 1) -> Dict[int, flo
         slot = _local_slot(a.timestamp)
         energy[slot] += delta
         hours[slot] += gap.total_seconds() / 3600
-        days[slot].add(_local_date(a.timestamp))
+        days[slot].add(local_date(a.timestamp))
 
     return {
         slot: energy[slot] / hours[slot]

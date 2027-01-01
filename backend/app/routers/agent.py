@@ -22,7 +22,7 @@ from app.core.grid_monitor import grid_is_up, grid_monitor
 from app.core.history_summary import summarise
 from app.core.optimizer import RESERVE_TOLERANCE_PERCENT
 from app.core.settings_cache import get_setting, get_setting_float, get_setting_int
-from app.core.solar_correction import solar_correction_from_db
+from app.core.solar_forecast import get_plan_forecast
 from app.database import get_db
 from app.models.actions import SystemAction
 from app.models.immersion import ImmersionDevice
@@ -188,6 +188,9 @@ async def get_state(db: Session = Depends(get_db)):
     capacity = get_setting_float("battery_capacity_kwh", 10.6)
     soc_reading = reading(soc, "battery_soc")
     mode_reading = reading(mode, "battery_mode")
+    solcast_remaining = reading(forecast_today, "solar_forecast_today_kwh")
+    solar_forecast = await get_plan_forecast(db, now)
+    solar_remaining = solar_forecast.remaining_today_kwh(now, solcast_remaining.value)
     automation = _automation_status()
     # The inverter's house power sensor is wrong, often negative, during Force Charge.
     house_kw = extra["house_kw"]
@@ -268,9 +271,11 @@ async def get_state(db: Session = Depends(get_db)):
         energy_today=EnergyToday(**{k: _reading(extra[k], now) for k in ENERGY_TODAY_ENTITIES}),
         solar=SolarState(
             power_kw=reading(solar, "solar_power_kw"),
-            forecast_remaining_today_kwh=reading(forecast_today, "solar_forecast_today_kwh"),
+            planned_remaining_today_kwh=None if solar_remaining is None else round(solar_remaining, 2),
+            forecast_source=solar_forecast.source,
+            forecast_correction=round(solar_forecast.correction, 2),
+            forecast_remaining_today_kwh=solcast_remaining,
             forecast_next_hour_kw=reading(forecast_1hr, "solar_forecast_next_hour_kw"),
-            forecast_correction=round(solar_correction_from_db(db, now), 2),
         ),
         prices=PriceState(
             tariff=get_setting("octopus_tariff_type", "unknown"),
