@@ -106,6 +106,10 @@ def is_calibration_due(db, now: datetime, interval_days: int) -> bool:
     return last_full is None
 
 
+# Time for prices and storm warnings to arrive before the first plan after a restart.
+FIRST_PLAN_DELAY = timedelta(seconds=30)
+
+
 def _build_scheduler() -> AsyncIOScheduler:
     """Build the APScheduler instance with intervals read from DB settings.
 
@@ -126,13 +130,16 @@ def _build_scheduler() -> AsyncIOScheduler:
         f"Scheduler intervals: optimization={opt_interval}min, price_refresh={price_interval}min"
     )
 
+    # Start with prices and warnings, then plan from them, so a restart doesn't leave the
+    # inverter on its last settings for a whole interval.
+    now = datetime.now(timezone.utc)
+    at_once = {"next_run_time": now, "misfire_grace_time": 600}
     sched = AsyncIOScheduler()
-    sched.add_job(optimization_loop, "interval", minutes=opt_interval, id="optimization_loop")
-    sched.add_job(price_refresh, "interval", minutes=price_interval, id="price_refresh")
+    sched.add_job(price_refresh, "interval", minutes=price_interval, id="price_refresh", **at_once)
+    sched.add_job(risk_refresh, "interval", minutes=15, id="risk_refresh", **at_once)
+    sched.add_job(optimization_loop, "interval", minutes=opt_interval, id="optimization_loop",
+                  next_run_time=now + FIRST_PLAN_DELAY, misfire_grace_time=600)
     sched.add_job(immersion_evaluation, "interval", minutes=1, id="immersion_evaluation")
-    # Runs at once on startup too, so a restart doesn't drop a warning for 15 minutes.
-    sched.add_job(risk_refresh, "interval", minutes=15, id="risk_refresh",
-                  next_run_time=datetime.now(timezone.utc), misfire_grace_time=600)
     return sched
 
 

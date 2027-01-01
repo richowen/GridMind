@@ -40,7 +40,7 @@ These addresses only work on the home network. Don't expose GridMind to the inte
 - `warnings` lists problems such as paused automation, an old decision, a missing price or an inverter mode that
   doesn't match GridMind's choice. An empty list means none were found.
 - Only the first period of the plan is acted on. GridMind plans again every few minutes, so the rest can change.
-  The plan is kept in memory, so it is unavailable for a few minutes after a restart.
+  The plan is kept in memory, so it is unavailable for about a minute after a restart.
 
 ## Limits
 
