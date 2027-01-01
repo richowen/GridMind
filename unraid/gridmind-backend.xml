@@ -32,6 +32,7 @@
 
   <!-- Password protection -->
   <Config Name="API Key (password)" Target="API_KEY" Default="" Mode="" Description="Shared password for the GridMind web UI and API. Leave empty for no password (anyone on your network can control GridMind). Use a long random value, e.g. generated with: openssl rand -hex 24" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Read-only API Key" Target="API_KEY_READONLY" Default="" Mode="" Description="Optional second key that can read GridMind but not change anything, e.g. for an AI agent. Only works when API Key (password) is also set. Use a different long random value." Type="Variable" Display="always" Required="false" Mask="true"></Config>
 
   <!-- CORS: which websites may call the API from a browser -->
   <Config Name="Allowed Web Origin (CORS)" Target="CORS_ORIGINS" Default="http://192.168.1.76:3009" Mode="" Description="Address of the GridMind web UI that is allowed to call the API from a browser. Comma-separate several. Use * to allow any site (not recommended). The normal UI goes through the frontend container, so this mainly blocks other websites." Type="Variable" Display="advanced" Required="false" Mask="false">http://192.168.1.76:3009</Config>

@@ -57,11 +57,18 @@ To require a password, set the **API Key (password)** variable on the backend co
 
 - The web UI then shows a password screen once per browser (the password is remembered in that browser).
 - Scripts and other tools send it as `Authorization: Bearer <key>` (or `X-API-Key: <key>`).
+- To let a script or AI agent read GridMind without being able to change anything, also set **Read-only API Key**
+  (`API_KEY_READONLY`) to a different value and give it that one. It gets a 403 on anything but reads.
 - `/health` stays open for container health checks. The `/docs` page lists the API but can't call it without the key.
 - To change the password, change the variable and restart; browsers are asked again.
 - Leave it empty to turn protection off. The backend logs a warning at startup when it is off.
 
 This is a single shared password intended for a home network. It is not a substitute for HTTPS if you expose GridMind to the internet.
+
+## API for AI agents
+
+`GET /api/v1/agent` describes three read-only endpoints made for AI agents and scripts: current state, the battery
+plan, and summarised history. See [`docs/AGENT_API.md`](docs/AGENT_API.md).
 
 ## Switching tariff
 

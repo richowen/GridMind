@@ -20,6 +20,10 @@ from app.core.settings_cache import get_setting_int
 
 logger = logging.getLogger(__name__)
 
+# Most recent optimizer run as (naive UTC time, OptimizationOutput). In memory only:
+# None after a restart until the first cycle completes. Read by GET /agent/plan.
+last_optimization = None
+
 
 def _build_vpp_event_payload(vpp_event: Optional[tuple[datetime, datetime]], now: datetime) -> Optional[dict]:
     if vpp_event is None:
@@ -141,6 +145,7 @@ def _build_scheduler() -> AsyncIOScheduler:
 
 async def optimization_loop():
     """Every N min: get system state, run LP optimizer, apply to HA, store results."""
+    global last_optimization
     vpp_event = None
     now = utcnow()
     try:
@@ -262,6 +267,7 @@ async def optimization_loop():
             )
 
             result = await run_optimization(inp)
+            last_optimization = (utcnow(), result)
 
             # Apply to HA — pass db so action logs share this session
             await action_executor.apply_battery(result, db=db)

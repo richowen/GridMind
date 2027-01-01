@@ -40,6 +40,15 @@ async def test_optimization_loop_runs_when_soc_available():
 
 
 @pytest.mark.asyncio
+async def test_optimization_loop_keeps_the_result_it_applied(monkeypatch):
+    """GET /agent/plan must show the same result that was sent to the inverter."""
+    from app.core import scheduler
+    monkeypatch.setattr(scheduler, "last_optimization", None)
+    _, apply_battery = await _run_loop(soc=50.0)
+    assert scheduler.last_optimization[1] is apply_battery.call_args.args[0]
+
+
+@pytest.mark.asyncio
 async def test_optimization_loop_passes_current_inverter_mode():
     """The hold rule needs to know what mode the inverter is in right now."""
     from app.core.optimizer import OptimizationOutput

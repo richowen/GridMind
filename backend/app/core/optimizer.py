@@ -63,6 +63,22 @@ class OptimizationInput:
 
 
 @dataclass
+class PlanPeriod:
+    """What the LP plans for one price period. Powers are averages over the period."""
+    valid_from: datetime
+    valid_to: datetime
+    import_price_pence: float
+    export_price_pence: float
+    solar_kw: float
+    load_kw: float
+    charge_kw: float
+    discharge_kw: float
+    grid_import_kw: float
+    grid_export_kw: float
+    soc_end_percent: float
+
+
+@dataclass
 class OptimizationOutput:
     recommended_mode: str          # 'Force Charge', 'Force Discharge', or 'Self Use'
     recommended_discharge_current: int
@@ -70,6 +86,8 @@ class OptimizationOutput:
     optimization_status: str       # 'optimal', 'infeasible', 'error', 'no_prices'
     objective_value: Optional[float]
     optimization_time_ms: float
+    # The whole plan, period by period. Empty unless optimization_status is 'optimal'.
+    plan: List[PlanPeriod] = field(default_factory=list)
 
 
 # Half-hour periods over which the SOC floor climbs back to min_soc when the
@@ -460,6 +478,24 @@ class BatteryOptimizer:
             optimization_status="optimal",
             objective_value=pulp.value(prob.objective),
             optimization_time_ms=0,
+            plan=[
+                PlanPeriod(
+                    valid_from=p.valid_from,
+                    valid_to=p.valid_to,
+                    import_price_pence=p.price_pence,
+                    export_price_pence=(
+                        p.export_price_pence if p.export_price_pence is not None else export_price_pence
+                    ),
+                    solar_kw=round(_solar_for_period(t), 3),
+                    load_kw=round(_load_for_period(t), 3),
+                    charge_kw=round(pulp.value(charge[t]) or 0.0, 3),
+                    discharge_kw=round(pulp.value(discharge[t]) or 0.0, 3),
+                    grid_import_kw=round(pulp.value(grid_import[t]) or 0.0, 3),
+                    grid_export_kw=round(pulp.value(grid_export[t]) or 0.0, 3),
+                    soc_end_percent=round((pulp.value(soc[t]) or 0.0) / battery_capacity * 100, 1),
+                )
+                for t, p in enumerate(periods)
+            ],
         )
 
 
