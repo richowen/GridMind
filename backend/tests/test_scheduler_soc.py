@@ -1,6 +1,6 @@
 """optimization_loop must not act on the inverter when the SOC reading is missing."""
 from contextlib import ExitStack
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -90,3 +90,21 @@ def test_first_plan_comes_soon_after_a_restart_with_fresh_prices_and_warnings():
     first = {job.id: job.next_run_time for job in _build_scheduler().get_jobs() if hasattr(job, "next_run_time")}
     assert first["price_refresh"] == first["risk_refresh"]
     assert first["optimization_loop"] - first["price_refresh"] == timedelta(seconds=30)
+
+
+@pytest.mark.parametrize("interval, runs", [
+    (5, ["20:25:05", "20:30:05", "20:35:05"]),
+    (30, ["20:30:05", "21:00:05", "21:30:05"]),
+    (60, ["20:30:05", "21:00:05", "21:30:05"]),   # Prices change every half hour
+])
+def test_planning_follows_the_clock_after_the_first_plan(monkeypatch, interval, runs):
+    from app.core import scheduler
+
+    monkeypatch.setattr(scheduler, "get_setting_int", lambda key, default=0: interval)
+    trigger = scheduler._build_scheduler().get_job("optimization_loop").trigger
+    fired = datetime(2027, 1, 1, 20, 23, 27, tzinfo=timezone.utc)   # The first plan, 30 s after starting
+    seen = []
+    for _ in runs:
+        fired = trigger.get_next_fire_time(fired, fired)
+        seen.append(fired.strftime("%H:%M:%S"))
+    assert seen == runs
