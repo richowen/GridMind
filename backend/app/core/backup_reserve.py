@@ -26,7 +26,8 @@ logger = logging.getLogger(__name__)
 INVERTER_MIN_PERCENT = 10   # The Fox setting accepts 10-100
 LEVEL_STEP_PERCENT = 5      # Move the inverter's minimum in steps, so it changes a few times a day
 SLOTS_PER_DAY = 48
-IDLE_KW = 0.1               # Planned discharge below this counts as leaving the battery alone
+IDLE_KW = 0.1               # Planned power below this counts as leaving the battery alone
+IDLE_DRIFT_PERCENT = 5      # How far an idle battery may drift below its minimum before the minimum follows
 # Feeds are checked every 15 minutes. Say one isn't working once it has failed for this long.
 FEED_ERROR_AFTER = timedelta(hours=1)
 # Aim for this much more than usual use, because half of all evenings are busier than usual.
@@ -39,6 +40,7 @@ class ReserveTarget:
     reason: str
     risk: Optional[RiskWindow] = None      # Set while the higher level applies
     reserve_by: Optional[datetime] = None  # When the reserve must be in place (naive UTC)
+    saving: bool = False                   # The plan neither charges nor uses the battery now
 
 
 @dataclass
@@ -170,25 +172,36 @@ def cover_hours(soc: float, off_grid_min: float, use: List[float]) -> Optional[f
 
 def inverter_level(target: ReserveTarget, aim: Optional[List[float]], plan: list) -> ReserveTarget:
     """What the inverter's minimum should be now: the aim, or lower while the plan is using
-    the battery below it. level_to_write() then decides how much of a rise is safe."""
+    the battery below it. level_to_write() then decides how much of a rise is safe, and holds
+    the battery where it is while the plan is saving it for later."""
+    now = plan[0] if plan else None
+    if now and now.charge_kw <= IDLE_KW and now.discharge_kw <= IDLE_KW:
+        target = replace(target, saving=True)
     if not aim:
         return target
     level = LEVEL_STEP_PERCENT * round(aim[0] / LEVEL_STEP_PERCENT)
-    if plan and plan[0].discharge_kw > IDLE_KW:
-        level = min(level, LEVEL_STEP_PERCENT * math.floor(plan[0].soc_end_percent / LEVEL_STEP_PERCENT))
+    if now and now.discharge_kw > IDLE_KW:
+        level = min(level, LEVEL_STEP_PERCENT * math.floor(now.soc_end_percent / LEVEL_STEP_PERCENT))
     if level <= target.percent:
         return target
     return replace(target, percent=level, reason="Holding battery for the next few hours")
 
 
-def level_to_write(wanted: int, current: float, soc: float) -> int:
+def level_to_write(wanted: int, current: float, soc: float, saving: bool = False) -> int:
     """The minimum to send to the inverter, given the one it has and the battery's level.
 
     Raising the minimum above the battery's level makes the Fox charge from the grid at
     about 2 kW straight away, whatever the price. So a rise stops at the battery's level and
     carries on as GridMind charges it. An idle battery also drifts a few percent below its
     minimum; that is no reason to lower it, which would let the house use the battery.
+
+    Self Use runs the house from the battery down to the minimum. So when the plan is saving
+    the battery, the minimum goes to exactly the battery's level, even above the one wanted.
     """
+    if saving:
+        if 0 <= current - soc <= IDLE_DRIFT_PERCENT:
+            return round(current)
+        return max(INVERTER_MIN_PERCENT, math.floor(soc))
     if wanted <= current or wanted <= soc:
         return wanted
     return max(round(current), LEVEL_STEP_PERCENT * math.floor(soc / LEVEL_STEP_PERCENT))

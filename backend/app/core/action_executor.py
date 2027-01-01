@@ -103,7 +103,8 @@ class ActionExecutor:
 
         entity_id = get_setting("ha_entity_min_soc_on_grid", "number.foxinverter_min_soc_on_grid")
         if target is not None:
-            wanted, reason = target.percent, target.reason
+            wanted = target.percent
+            reason = "Saving the battery for later" if target.saving else target.reason
         else:
             wanted, reason = round(get_setting_float("battery_min_soc", 10)), "Backup reserve switched off"
             last = (
@@ -120,7 +121,7 @@ class ActionExecutor:
             logger.warning(f"Backup reserve: {entity_id} is unavailable, trying again next cycle")
             return
         if target is not None:
-            wanted = level_to_write(wanted, current, soc)
+            wanted = level_to_write(wanted, current, soc, target.saving)
             if round(current) == wanted:
                 return
         success = await ha_client.set_number(entity_id, wanted)
