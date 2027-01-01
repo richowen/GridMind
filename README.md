@@ -73,7 +73,7 @@ in Settings → **Power Cut Backup**.
 
 | Feature | What it does |
 |---|---|
-| **Reserve** | Aims to keep enough battery for the next 3 hours, based on your usual use plus 30% for a busy day, less the solar expected in that time, so the level moves through the day. GridMind dips below that when prices make it worthwhile, but never plans below a fixed minimum (15% by default). It moves the inverter's on-grid minimum to match, so the battery can't drain past it in Self Use. Switching it off puts the minimum back to `battery_min_soc`. |
+| **Reserve** | Aims to keep enough battery for the next 3 hours, based on your usual use plus 30% for a busy day, less the solar expected in that time, so the level moves through the day. GridMind dips below that when prices make it worthwhile, but never plans below a fixed minimum (15% by default). It moves the inverter's on-grid minimum to match, so the battery can't drain past it in Self Use. When the plan is to save the battery for later, it holds the minimum at the battery's present level. Switching it off puts the minimum back to `battery_min_soc`. |
 | **Risk warnings** | Raises the fixed minimum (to 50% by default) from 12 hours before a Met Office warning or planned power cut starts until it ends. Checked every 15 minutes. |
 | **Power cut response** | When the inverter reports it is off grid, turns off the immersions and any thermostats or switches you list, and sends the inverter no commands. Listed devices are kept off for the whole cut, even if a schedule turns them on. Immersion rules and battery control resume once the grid has been up for 5 minutes. Listed devices stay off until you or a schedule turn them on. |
 

@@ -237,7 +237,7 @@ def test_shortfall_is_not_counted_as_money():
     (33, None, None, 35),  # No plan: hold the aim
 ])
 def test_inverter_level_follows_the_plan(aim, discharge, planned, expected):
-    period = type("P", (), {"soc_end_percent": planned, "discharge_kw": discharge})
+    period = type("P", (), {"soc_end_percent": planned, "discharge_kw": discharge, "charge_kw": 0})
     target = br.ReserveTarget(15, "Normal backup reserve")
     assert br.inverter_level(target, [aim], [period] if planned else []).percent == expected
 
@@ -252,6 +252,27 @@ def test_inverter_level_follows_the_plan(aim, discharge, planned, expected):
 ])
 def test_minimum_is_never_raised_above_the_battery(wanted, current, soc, expected):
     assert br.level_to_write(wanted, current, soc) == expected
+
+
+@pytest.mark.parametrize("charge, discharge, saving", [(0, 0, True), (3, 0, False), (0, 2, False)])
+def test_saving_is_when_the_plan_leaves_the_battery_alone(charge, discharge, saving):
+    period = type("P", (), {"soc_end_percent": 19, "discharge_kw": discharge, "charge_kw": charge})
+    target = br.ReserveTarget(15, "Normal backup reserve")
+    assert br.inverter_level(target, [37], [period]).saving is saving
+    assert br.inverter_level(target, None, [period]).saving is saving
+
+
+@pytest.mark.parametrize("wanted, current, soc, expected", [
+    (35, 15, 18, 18),   # 1 Jan 2027, 19:11: 15% let the house use 3% the plan was saving
+    (40, 35, 59, 59),   # Above the aim too: the plan has a better use for it later
+    (35, 18, 17, 18),   # Drifted while idle: leave it
+    (40, 55, 55, 55),
+    (40, 80, 45, 45),   # Far above the battery's level it would charge at any price
+    (15, 10, 8, 10),
+    (15, 20, 4, 10),    # The Fox setting goes no lower
+])
+def test_saving_holds_the_battery_where_it_is(wanted, current, soc, expected):
+    assert br.level_to_write(wanted, current, soc, saving=True) == expected
 
 
 async def test_cycle_sends_the_followed_level_to_the_inverter(battery, monkeypatch):
