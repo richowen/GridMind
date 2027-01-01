@@ -7,8 +7,6 @@ Scheduler intervals are read from DB settings at startup:
 """
 
 import logging
-import math
-import zoneinfo
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 
@@ -16,6 +14,7 @@ from app.utils import utcnow
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 
+from app.core.daylight import sun_strength
 from app.core.settings_cache import get_setting_int
 
 logger = logging.getLogger(__name__)
@@ -44,50 +43,21 @@ def _build_solar_forecast_profile(
 ) -> List[float]:
     """Build a per-period solar forecast profile (kW per half-hour slot).
 
-    Strategy:
-    - If we have a remaining-today forecast (kWh), distribute it across future
-      daylight periods using a half-sine shape peaking at solar_now_kw.
-    - If no forecast is available, use solar_now_kw as a constant fallback.
-
-    The half-sine is anchored so that the integral equals solar_forecast_remaining_kwh.
-    Periods after sunset (price period start hour >= 20 or < 5) are forced to 0.
+    The remaining-today forecast (kWh) is spread over the daylight slots, following the
+    sun: nothing between sunset and sunrise, most around midday. The total always equals
+    the forecast. Without a forecast, solar_now_kw is assumed for every daylight slot.
     """
-    n = len(prices)
-    profile = [solar_now_kw] * n  # default: constant
+    strengths = [sun_strength(p.valid_from + (p.valid_to - p.valid_from) / 2) for p in prices]
 
     if solar_forecast_remaining_kwh is None or solar_forecast_remaining_kwh <= 0:
-        return profile
+        return [solar_now_kw if s > 0 else 0.0 for s in strengths]
 
-    # Identify daylight slots (5:00–20:00 Europe/London local time).
-    # DB datetimes are naive UTC; attach UTC tzinfo before converting so that
-    # BST (UTC+1, late March–October) is handled correctly.
-    _LOCAL_TZ = zoneinfo.ZoneInfo("Europe/London")
-    daylight_indices = []
-    for i, p in enumerate(prices):
-        local_dt = p.valid_from.replace(tzinfo=timezone.utc).astimezone(_LOCAL_TZ)
-        hour = local_dt.hour
-        if 5 <= hour < 20:
-            daylight_indices.append(i)
-
-    if not daylight_indices:
-        return profile
-
-    # Half-sine weights over daylight slots.
-    # Use (k+1)/(m+1) so that the first and last slots receive a small positive
-    # weight rather than exactly 0 (which sin(0) and sin(π) would give).
-    m = len(daylight_indices)
-    weights = [math.sin(math.pi * (k + 1) / (m + 1)) for k in range(m)]
-    weight_sum = sum(weights)
-
-    # Each slot is 0.5 hr; total energy = sum(kW * 0.5)
-    # Scale weights so integral = solar_forecast_remaining_kwh
-    scale = solar_forecast_remaining_kwh / (weight_sum * 0.5) if weight_sum > 0 else 0
-
-    result = [0.0] * n
-    for rank, idx in enumerate(daylight_indices):
-        result[idx] = weights[rank] * scale
-
-    return result
+    total = sum(strengths)
+    if total == 0:
+        return [0.0] * len(strengths)
+    # Each slot is 0.5 hr, so energy = sum(kW * 0.5)
+    scale = solar_forecast_remaining_kwh / (total * 0.5)
+    return [s * scale for s in strengths]
 
 
 # Keep calibrating for this long after SOC first reads full, so the charge runs
