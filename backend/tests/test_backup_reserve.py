@@ -187,7 +187,9 @@ def test_solar_lowers_the_aim_only_while_it_shines(battery):
     assert late[0] == pytest.approx(10 + 20)         # Must still last the 2 h until solar starts
 
 
-def test_sunny_tomorrow_means_buying_less_overnight():
+def test_sunny_tomorrow_means_buying_less_overnight(settings):
+    # Selling for less than it costs to buy, so spare solar is better stored than sold
+    settings["export_price_pence"] = "12"
     prices, aim = [15.0] * 20 + [30.0] * 28, [30.0] * 48
     bought = [sum(p.charge_kw for p in plan(prices, 30, reserve_percent=15, reserve_aim=aim,
                                             solar_forecast_profile=solar).plan[:20])

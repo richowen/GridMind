@@ -1,5 +1,6 @@
 """Tests for BatteryOptimizer LP core logic."""
 import pytest
+import app.core.settings_cache as sc
 from tests.conftest import make_prices, make_varying_prices
 from app.core.optimizer import BatteryOptimizer, OptimizationInput
 
@@ -263,3 +264,26 @@ def test_load_profile_replaces_constant_load(mock_settings):
     profiled = _run(soc=10.0, solar=0.0, prices=prices, load_profile=[1.0] * 48)
     assert flat.objective_value == pytest.approx(2.0 * 10.0 * 0.5 * 48, abs=0.01)
     assert profiled.objective_value == pytest.approx(1.0 * 10.0 * 0.5 * 48, abs=0.01)
+
+
+# The evening of 2 Jan 2027, before the next day's Agile prices had arrived
+EVENING_PRICES = [26.0, 28.0, 41.2, 43.4, 42.4, 42.5, 42.3, 42.3, 31.3, 30.2, 29.2, 27.1, 26.3, 25.0, 23.5, 23.9]
+
+
+def test_leftover_battery_is_not_sold_when_the_prices_run_out():
+    sc._cache["export_price_pence"] = "12"
+    plan = _run(soc=100.0, solar=0.0, prices=make_varying_prices(EVENING_PRICES)).plan
+    assert sum(p.grid_export_kw for p in plan) == 0
+    assert all(p.discharge_kw == pytest.approx(2.0) for p in plan)   # Still runs the house
+
+
+def test_battery_is_still_sold_when_it_can_be_bought_back_for_less():
+    sc._cache["export_price_pence"] = "15"
+    plan = _run(soc=100.0, solar=0.0, prices=make_varying_prices([30.0] * 8 + [5.0] * 8)).plan
+    assert sum(p.grid_export_kw for p in plan) > 0
+
+
+def test_nothing_is_bought_only_to_be_left_over():
+    sc._cache["export_price_pence"] = "12"
+    plan = _run(soc=10.0, solar=0.0, prices=make_prices(16, 10.0)).plan
+    assert sum(p.charge_kw for p in plan) == 0
