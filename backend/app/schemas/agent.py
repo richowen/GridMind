@@ -137,6 +137,7 @@ class BackupState(UTCModel):
     cover_hours: Optional[float] = Field(None, description="Hours the battery could run the house from now at its usual use, up to 24. Null if the reserve is switched off")
     reserve_reason: Optional[str] = None
     is_raised: bool = Field(False, description="True while a storm warning or power cut has raised the reserve")
+    saving_until: Optional[datetime] = Field(None, description="Set while the plan is saving the battery for later: the on-grid minimum is held at the battery's level until about this time")
     inverter_min_soc_on_grid_percent: Reading
     inverter_min_soc_off_grid_percent: Reading
     usable_kwh: Optional[float] = Field(None, description="Energy available in a power cut: stored energy above the off-grid minimum")

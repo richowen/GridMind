@@ -300,6 +300,7 @@ async def get_state(db: Session = Depends(get_db)):
             cover_hours=backup_reserve.latest_cover.hours if target and backup_reserve.latest_cover else None,
             reserve_reason=target.reason if target else None,
             is_raised=bool(target and target.risk),
+            saving_until=backup_reserve.latest_saving.until if target and backup_reserve.latest_saving else None,
             inverter_min_soc_on_grid_percent=_reading(min_on, now),
             inverter_min_soc_off_grid_percent=_reading(min_off, now),
             usable_kwh=(

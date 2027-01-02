@@ -24,6 +24,8 @@ export interface BackupStatus {
   aim_hours: number
   cover_hours: number | null
   is_raised: boolean
+  saving_percent: number | null  // The inverter's minimum while the battery is saved for later
+  saving_until: string | null
   outage_since: string | null
   risks: BackupRisk[]
   feed_errors: Record<string, string>

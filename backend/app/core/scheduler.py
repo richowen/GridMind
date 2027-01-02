@@ -266,7 +266,7 @@ async def optimization_loop():
             from app.core import backup_reserve
             from app.core.grid_monitor import grid_monitor
             reserve = backup_reserve.current_target(now)
-            reserve_aim = None
+            reserve_aim = saving = None
             if reserve:
                 off_grid_min = await ha_client.get_state_float(
                     get_setting("ha_entity_min_soc_off_grid", "number.foxinverter_min_soc"))
@@ -318,9 +318,11 @@ async def optimization_loop():
                 # Apply to HA — pass db so action logs share this session
                 if reserve:
                     reserve = backup_reserve.inverter_level(reserve, reserve_aim, result.plan)
-                await action_executor.apply_reserve(reserve, db, soc)
+                minimum = await action_executor.apply_reserve(reserve, db, soc)
+                saving = backup_reserve.saving_status(reserve, minimum, result.plan)
                 await action_executor.apply_battery(result, db=db)
             last_optimization = (utcnow(), result)
+            backup_reserve.latest_saving = saving
 
             # Compute next scheduled run time for next_action_time field
             opt_interval_min = get_setting_int("optimization_interval_minutes", 5)

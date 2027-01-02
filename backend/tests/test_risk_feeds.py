@@ -42,6 +42,14 @@ def test_level_area_and_hazard_filters():
     assert titles(feed(thunder), hazards=["thunderstorm"])
 
 
+def test_several_areas_can_be_listed():
+    home = "Shropshire, Worcestershire,herefordshire"
+    far = item("Yellow warning of snow, ice affecting West Midlands", "1800 Sat 02 Jan to 1200 Sun 03 Jan", "Staffordshire")
+    assert titles(feed(far)) == ["Yellow warning of snow, ice"]
+    assert titles(feed(far), area=home) == []
+    assert titles(feed(WIND), area=home) == ["Yellow warning of wind"]
+
+
 def test_times_are_converted_from_uk_local_time():
     summer = item("Yellow warning of wind affecting Wales", "0300 Thu 01 Jul to 1500 Thu 01 Jul")
     w, = parse_met_office(feed(summer), datetime(2027, 6, 30, 12), "Wales")

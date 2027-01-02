@@ -92,8 +92,9 @@ class ActionExecutor:
                     db=db,
                 )
 
-    async def apply_reserve(self, target, db: Session, soc: float) -> None:
-        """Set the inverter's on-grid minimum to the backup reserve.
+    async def apply_reserve(self, target, db: Session, soc: float) -> Optional[int]:
+        """Set the inverter's on-grid minimum to the backup reserve. Returns the minimum now
+        in force, or None if it couldn't be read or set, or GridMind isn't managing it.
 
         When the reserve is switched off (target is None), put the minimum back to
         battery_min_soc once, and only if GridMind was the last to raise it.
@@ -114,20 +115,21 @@ class ActionExecutor:
                 .first()
             )
             if last is None or last.new_value == str(wanted):
-                return
+                return None
 
         current = await ha_client.get_state_float(entity_id)
         if current is None:
             logger.warning(f"Backup reserve: {entity_id} is unavailable, trying again next cycle")
-            return
+            return None
         if target is not None:
             wanted = level_to_write(wanted, current, soc, target.saving)
             if round(current) == wanted:
-                return
+                return wanted
         success = await ha_client.set_number(entity_id, wanted)
         _log_action("backup_reserve", entity_id, str(round(current)), str(wanted),
                     "backup_reserve", reason, success, db=db)
         logger.info(f"Inverter on-grid minimum: {current:.0f}% → {wanted}% ({reason})")
+        return wanted if success else None
 
     async def turn_off_load(self, entity_id: str, old: str, db: Session) -> bool:
         """Turn a switch or thermostat off for a power cut. Returns whether the command was accepted."""
