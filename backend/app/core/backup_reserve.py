@@ -213,8 +213,24 @@ class Cover:
     aim_percent: Optional[int]     # Level being aimed for now
 
 
+@dataclass(frozen=True)
+class Saving:
+    """The battery is being held where it is, because the plan has a better use for it later."""
+    percent: int                # The inverter's minimum
+    until: Optional[datetime]   # When the plan next charges or uses the battery (naive UTC)
+
+
+def saving_status(target: Optional[ReserveTarget], minimum: Optional[int], plan: list) -> Optional[Saving]:
+    """What to tell the user about a hold, given the minimum in force and the plan."""
+    if not target or not target.saving or minimum is None:
+        return None
+    return Saving(minimum, next(
+        (p.valid_from for p in plan if p.charge_kw > IDLE_KW or p.discharge_kw > IDLE_KW), None))
+
+
 # From the latest optimization cycle, for the dashboard and the agent API.
 latest_cover: Optional[Cover] = None
+latest_saving: Optional[Saving] = None
 
 
 def backup_payload(now: datetime) -> Optional[dict]:
@@ -232,6 +248,8 @@ def backup_payload(now: datetime) -> Optional[dict]:
         "aim_hours": get_setting_float("backup_reserve_hours", 3),
         "cover_hours": latest_cover.hours if target and latest_cover else None,
         "is_raised": bool(target and target.risk),
+        "saving_percent": latest_saving.percent if latest_saving else None,
+        "saving_until": latest_saving.until.isoformat() + "Z" if latest_saving and latest_saving.until else None,
         "outage_since": grid_monitor.outage_since.isoformat() + "Z" if grid_monitor.outage_since else None,
         "feed_errors": errors,
         "risks": [

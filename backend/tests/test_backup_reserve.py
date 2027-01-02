@@ -328,6 +328,23 @@ async def test_inverter_minimum_is_set_once_then_put_back(db, inverter):
     assert [(a.old_value, a.new_value) for a in db.query(SystemAction)] == [("10", "30"), ("30", "10")]
 
 
+async def test_dashboard_says_the_battery_is_being_saved_and_until_when(db, inverter, settings, monkeypatch):
+    settings["backup_reserve_enabled"] = "true"
+    inverter["min"] = 50.0
+    start = datetime(2027, 1, 2, 14, 30)
+    plan = [type("P", (), {"valid_from": start + timedelta(minutes=30 * i), "charge_kw": 0, "discharge_kw": kw,
+                           "soc_end_percent": 87})
+            for i, kw in enumerate([0, 0, 1.9])]
+    target = br.inverter_level(br.ReserveTarget(50, "Storm"), [37], plan)
+    minimum = await action_executor.apply_reserve(target, db, 87.0)
+    assert inverter["writes"] == [87]
+    monkeypatch.setattr(br, "latest_saving", br.saving_status(target, minimum, plan))
+    payload = br.backup_payload(NOW)
+    assert (payload["saving_percent"], payload["saving_until"]) == (87, "2027-01-02T15:30:00Z")
+    using = br.inverter_level(br.ReserveTarget(50, "Storm"), [37], plan[2:])
+    assert br.saving_status(using, 50, plan[2:]) is None
+
+
 async def test_inverter_minimum_is_left_alone_if_gridmind_never_set_it(db, inverter):
     inverter["min"] = 25.0
     await action_executor.apply_reserve(None, db, 80.0)

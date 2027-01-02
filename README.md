@@ -87,7 +87,8 @@ Good to know:
   from the grid straight away, whatever the price. It charges first, then raises the minimum.
 - To use a listed device during a power cut, take it off the list. An immersion stays on if you override it in GridMind.
 - A power cut is noticed within about a minute, so a load bigger than the inverter can supply may trip it first.
-- Risk warnings need a Met Office region, and a postcode for power cuts. The power cut list covers National Grid Electricity
+- Risk warnings need a Met Office region, and a postcode for power cuts. List the counties near you too, separated by
+  commas, or a warning for the far side of the region will raise the reserve. The power cut list covers National Grid Electricity
   Distribution only (Midlands, South Wales, South West). Both feeds are downloaded whole and matched on your server, so your
   area and postcode are never sent anywhere.
 - If a feed can't be read, the dashboard and the agent API say so, and warnings already known stay in force until they end.

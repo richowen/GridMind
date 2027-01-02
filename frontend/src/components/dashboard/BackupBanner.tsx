@@ -16,7 +16,7 @@ const formatHours = (hours: number) =>
   hours >= 24 ? '24 hours or more' : `${hours} ${hours === 1 ? 'hour' : 'hours'}`
 
 export default function BackupBanner({ backup }: { backup: BackupStatus }) {
-  const { reserve_percent, aim_percent, aim_hours, cover_hours, is_raised, outage_since, risks, feed_errors } = backup
+  const { reserve_percent, aim_percent, aim_hours, cover_hours, is_raised, saving_percent, saving_until, outage_since, risks, feed_errors } = backup
   const urgent = outage_since !== null || is_raised
   const Icon = outage_since ? Zap : is_raised ? TriangleAlert : ShieldCheck
 
@@ -48,6 +48,12 @@ export default function BackupBanner({ backup }: { backup: BackupStatus }) {
             {aim_percent > reserve_percent
               ? `Aiming for ${aim_percent}%, enough for ${formatHours(aim_hours)} even if you use more than usual. Never planned below ${reserve_percent}%.`
               : `Keeping at least ${reserve_percent}%.`}
+          </p>
+        )}
+        {!outage_since && saving_percent != null && (
+          <p className="text-muted-foreground">
+            {`Saving the battery for later. The inverter's minimum is held at ${saving_percent}%${
+              saving_until ? ` until about ${formatTime(saving_until)}` : ''}, so the house runs on solar and the grid.`}
           </p>
         )}
         {outage_since && (

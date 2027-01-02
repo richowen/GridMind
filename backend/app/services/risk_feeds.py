@@ -72,11 +72,12 @@ def parse_met_office(
     xml: bytes | str, now: datetime, region: str, area: str = "",
     min_level: str = "yellow", hazards: Iterable[str] = (),
 ) -> List[RiskWindow]:
-    """Warnings for one Met Office region, optionally narrowed to a county or council."""
+    """Warnings for one Met Office region, optionally narrowed to counties or councils (comma separated)."""
     root = ET.fromstring(xml)
     if root.find("channel") is None:
         raise ValueError("Met Office feed has no channel")
     wanted = [h.strip().lower().rstrip("s") for h in hazards if h.strip()]
+    homes = {a.strip().lower() for a in area.split(",") if a.strip()}
     found = []
     for item in root.iter("item"):
         title = (item.findtext("title") or "").strip()
@@ -91,10 +92,9 @@ def parse_met_office(
             continue
         if wanted and not any(w in hazard for w in wanted):
             continue
-        if area.strip():
-            areas = description.split(": ", 1)[-1].split(" valid from", 1)[0]
-            if area.strip().lower() not in [a.strip().lower() for a in areas.split(",")]:
-                continue
+        areas = description.split(": ", 1)[-1].split(" valid from", 1)[0]
+        if homes and homes.isdisjoint(a.strip().lower() for a in areas.split(",")):
+            continue
         if not valid:
             raise ValueError(f"Could not read the dates of a Met Office warning: {title}")
         g = valid.groups()
