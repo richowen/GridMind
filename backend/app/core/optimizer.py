@@ -127,6 +127,18 @@ SOLVER_TIME_LIMIT_SECONDS = 20
 # replays of real days, 4 held as much backup as a fixed 30% for under half the cost.
 RESERVE_SHORTFALL_PENCE = 4.0
 
+
+def leftover_value_pence(import_prices: List[float], export_price: float) -> float:
+    """What a kWh still in the battery when the known prices run out is worth, in pence.
+
+    Without a value, the plan sells it at any price just before they do. On Agile that is
+    23:00 until the next day's prices arrive, so late ones would empty the battery.
+    This is the export price, or the cheapest import price if that is lower. Before losses
+    on purpose, so it never pays to buy or keep energy only to have it left over.
+    """
+    return min(export_price, max(0.0, min(import_prices)))
+
+
 # A raised reserve is treated as met within this many percent of its level.
 RESERVE_TOLERANCE_PERCENT = 3.0
 
@@ -383,7 +395,8 @@ class BatteryOptimizer:
         ])
         aim_kwh = [pct / 100.0 * battery_capacity for pct in (inp.reserve_aim or [])[:num_periods]]
         short = [pulp.LpVariable(f"short_{t}", lowBound=0) for t in range(len(aim_kwh))]
-        prob += cost + pulp.lpSum(short) * RESERVE_SHORTFALL_PENCE * 0.5
+        leftover_value = leftover_value_pence(period_prices, export_price_pence)
+        prob += cost + pulp.lpSum(short) * RESERVE_SHORTFALL_PENCE * 0.5 - soc[-1] * leftover_value
         for t, aim in enumerate(aim_kwh):
             prob += short[t] >= aim - soc[t]
 
